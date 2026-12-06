@@ -568,19 +568,25 @@ steps(["<b>Period</b>: this month, last month, this or last quarter, this year, 
        "month before)."])
 
 h1("4.3 Overview")
-img("dash_app", 170, "Overview: headline figures, the monthly sales trend and sales per salesperson and product.")
-steps(["The top row shows net sales, invoices, gross margin, money owed, stock value and "
-       "batches expiring soon.",
-       "<b>Net sales by month</b> has one bar per calendar month, from the 1st to the last day "
-       "of the month.",
-       "<b>Sales by salesperson</b>, <b>Sales by product</b> and <b>Sales by customer</b> show a bar "
-       "for each, largest first (up to 12). <b>Table</b> lists all of them with their share of sales.",
-       "Point at any bar to see the exact amount. Click <b>Table</b> on a chart to see the "
-       "numbers and export them.",
-       "<b>Click a bar to see what is behind it:</b> a salesperson's bar opens that "
-       "person, a product's bar opens that product, a department colour in the monthly chart opens that "
-       "department, and so on.",
-       "Click the <b>Money owed</b> chart or figure to see which customers owe the most."])
+img("dash_app", 170, "Overview: figures at the top, sales by month, the leaders, and what needs attention.")
+steps(["<b>Top strip:</b> net sales, gross margin, invoices, money owed and stock value for the "
+       "period. The green or red arrow compares with the same days of the previous period. The small "
+       "bars show the last months.",
+       "<b>Click Net sales, Gross margin or Invoices</b> in the strip to show it by month in the big "
+       "chart. Click <b>Outstanding</b> to see who owes money, or <b>Stock at cost</b> for the "
+       "warehouses.",
+       "<b>Net sales by month</b> has one bar per calendar month (1st to month end). The current month "
+       "is drawn dashed because it is not finished. <b>By department</b> splits each bar by department.",
+       "<b>Month to date</b> is the running total of this month (green) against last month "
+       "(grey dashed), day by day.",
+       "<b>Salespeople</b>, <b>Products</b> and <b>Customers</b> list the leaders with their sales and "
+       "the change against the previous period. \u201cwas 389k\u201d means no sales this period but "
+       "389k before. <b>Table</b> lists everyone and exports to CSV.",
+       "<b>Money owed</b> splits unpaid balances by how late they are; the warm colours are overdue. "
+       "<b>Expiring</b> lists the batches that expire soonest. <b>To do</b> counts the work waiting. "
+       "<b>Stock by warehouse</b> shows each warehouse, with \u26a0 for batches expiring soon.",
+       "Point at any bar, line or row to see the exact amounts. <b>Click it to open the details:</b> a "
+       "salesperson, product, customer, department or warehouse."])
 
 h1("4.4 Details per salesperson, product, customer and department")
 p("The <b>Salespeople</b>, <b>Products</b>, <b>Customers</b> and <b>Departments</b> tabs all work "

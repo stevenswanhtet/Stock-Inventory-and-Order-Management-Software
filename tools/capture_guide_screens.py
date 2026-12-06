@@ -180,7 +180,7 @@ dw.period.setCurrentIndex(dw.period.findData("last_12"))
 shot(dw, "dash_app")
 dw.drill("salesperson", None)
 shot(dw, "dash_people")
-top_product = dw.overview._ids["products"][-1]
+top_product = dw.overview._ids["products"][0]
 dw.drill("product", top_product)
 shot(dw, "dash_product")
 dw.timer.stop()

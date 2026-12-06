@@ -110,6 +110,14 @@ class MeetingData:
     gross_margin: Decimal | None = None
     months: list[str] = field(default_factory=list)
     monthly: dict[str, list[Decimal]] = field(default_factory=dict)     # dept -> per month
+    monthly_margin: list[Decimal] = field(default_factory=list)         # per month (costs only)
+    monthly_invoices: list[int] = field(default_factory=list)           # per month
+    month_open: bool = False             # last month of the trend is not finished yet
+    mtd_label: str = ""                  # month of the period end, e.g. "December"
+    mtd_prev_label: str = ""             # the month before it
+    mtd: list[Decimal] = field(default_factory=list)       # cumulative net per day, to period end
+    mtd_prev: list[Decimal] = field(default_factory=list)  # cumulative net per day, previous month
+    expiring: list["ExpiringBatch"] = field(default_factory=list)       # soonest first
     by_salesperson: list[tuple[str, Decimal]] = field(default_factory=list)
     top_products: list[tuple[str, Decimal]] = field(default_factory=list)
     top_customers: list[tuple[str, Decimal]] = field(default_factory=list)
@@ -133,6 +141,17 @@ class MeetingData:
         if self.gross_margin is None or not self.net_sales:
             return None
         return float(self.gross_margin / self.net_sales * 100)
+
+
+@dataclass
+class ExpiringBatch:
+    product: str
+    batch_no: str
+    warehouse_id: int
+    warehouse: str          # code
+    quantity: int
+    days_left: int
+    value: Decimal | None   # at cost, when the user may see costs
 
 
 def _top(d: dict[str, Decimal], n: int) -> list[tuple[str, Decimal]]:
@@ -182,6 +201,10 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         out.months = [_month_start(p.end, 11 - i).strftime("%b %Y") for i in range(12)]
         month_idx = {_month_start(p.end, 11 - i): i for i in range(12)}
         monthly = {name: [Z] * 12 for name in out.departments}
+        m_cost, m_net = [Z] * 12, [Z] * 12
+        m_inv: list[set] = [set() for _ in range(12)]
+        cur_m, prev_m = _month_start(p.end), _month_start(p.end, 1)
+        daily, daily_prev = [Z] * p.end.day, [Z] * (_month_end(prev_m).day)
         by_sp: dict[str, Decimal] = defaultdict(lambda: Z)
         by_prod: dict[str, Decimal] = defaultdict(lambda: Z)
         by_cust: dict[str, Decimal] = defaultdict(lambda: Z)
@@ -190,8 +213,15 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         for line, inv in rows:
             d = inv.issue_date
             if trend_start <= d <= p.end:
-                monthly[dept_name.get(inv.department_id, "Unassigned")][month_idx[_month_start(d)]] \
-                    += line.net_amount
+                mi = month_idx[_month_start(d)]
+                monthly[dept_name.get(inv.department_id, "Unassigned")][mi] += line.net_amount
+                m_net[mi] += line.net_amount
+                m_cost[mi] += (line.unit_cost or Z) * line.quantity
+                m_inv[mi].add(inv.id)
+                if d >= cur_m:
+                    daily[d.day - 1] += line.net_amount
+                elif d >= prev_m:
+                    daily_prev[d.day - 1] += line.net_amount
             if p.prev_start <= d <= p.prev_end:
                 out.prev_net_sales += line.net_amount
             if p.start <= d <= p.end:
@@ -202,6 +232,19 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
                 by_prod[line.description.split(" (")[0]] += line.net_amount
                 by_cust[inv.bill_to_name] += line.net_amount
         out.monthly = {k: v for k, v in monthly.items() if any(v)}
+        out.monthly_invoices = [len(x) for x in m_inv]
+        if out.show_costs:
+            out.monthly_margin = [n - c for n, c in zip(m_net, m_cost)]
+        out.month_open = p.end < _month_end(p.end)
+        out.mtd_label, out.mtd_prev_label = f"{cur_m:%B}", f"{prev_m:%B}"
+        run = Z
+        for v in daily:
+            run += v
+            out.mtd.append(run)
+        run = Z
+        for v in daily_prev:
+            run += v
+            out.mtd_prev.append(run)
         out.departments = list(out.monthly)
         out.invoice_count = len(invoices)
         if out.show_costs:
@@ -241,6 +284,12 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
             if lvl.batch.expiry_date <= warn_until:
                 out.expiring_batches += 1
                 out.expiring_value += amount
+                b = lvl.batch
+                out.expiring.append(ExpiringBatch(
+                    f"{b.product.name} {b.product.strength}".strip(), b.batch_no, lvl.warehouse_id,
+                    lvl.warehouse.code, lvl.quantity, (b.expiry_date - today()).days,
+                    amount if out.show_costs else None))
         out.stock_by_warehouse = list(by_wh.items())
+        out.expiring.sort(key=lambda e: (e.days_left, e.product))
     return out
 

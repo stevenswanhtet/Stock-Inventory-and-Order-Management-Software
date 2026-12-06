@@ -4,10 +4,10 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMainWindow, QPushButton, QStackedWidget,
+                               QListWidgetItem, QMainWindow, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from ..config import APP_TITLE, get_database_url, resource_path
+from ..config import APP_TITLE, APP_VERSION, get_database_url, resource_path
 from ..security import Perm
 from .login import ChangePasswordDialog, describe_url
 from .pages.admin import AuditLogPage, SettingsPage, UsersPage
@@ -18,7 +18,7 @@ from .pages.purchasing import PurchaseOrdersPage
 from .pages.reports import ReportsPage
 from .pages.sales import SalesOrdersPage
 from .pages.stock import StockPage
-from .widgets import AppContext, Page, guide_button, training_banner
+from .widgets import AppContext, Page, account_button, guide_button, top_button, training_banner
 
 AUTO_REFRESH_MS = 60_000
 
@@ -63,10 +63,10 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         self.nav.setIconSize(QSize(0, 0))
         sl.addWidget(self.nav, 1)
-        who = QLabel(f"{ctx.user.full_name}\n{ctx.user.role.label}")
-        who.setObjectName("SidebarSub")
-        who.setContentsMargins(16, 0, 8, 6)
-        sl.addWidget(who)
+        ver = QLabel(f"Version {APP_VERSION}")
+        ver.setObjectName("SidebarSub")
+        ver.setContentsMargins(20, 0, 8, 4)
+        sl.addWidget(ver)
         root.addWidget(side)
 
         # Content ---------------------------------------------------------------
@@ -80,15 +80,12 @@ class MainWindow(QMainWindow):
         self.page_title.setObjectName("PageTitle")
         tl.addWidget(self.page_title)
         tl.addStretch(1)
-        refresh = QPushButton("Refresh")
-        refresh.setToolTip("Reload the latest data from the shared database (F5)")
+        refresh = top_button("Refresh", "Reload the latest data from the shared database (F5)")
         refresh.setShortcut("F5")
         refresh.clicked.connect(self.refresh_current)
-        pw = QPushButton("Change password")
-        pw.clicked.connect(lambda: ChangePasswordDialog(ctx.user, parent=self).exec())
-        logout = QPushButton("Log out")
-        logout.clicked.connect(self._logout)
-        for b in (guide_button(), refresh, pw, logout):
+        account = account_button(ctx.user, lambda: ChangePasswordDialog(ctx.user, parent=self).exec(),
+                                 self._logout)
+        for b in (guide_button(), refresh, account):
             tl.addWidget(b)
         right.addWidget(top)
         if ctx.training:
@@ -99,21 +96,23 @@ class MainWindow(QMainWindow):
         holder.setLayout(right)
         root.addWidget(holder, 1)
 
-        self.statusBar().showMessage(f"Connected to {describe_url(get_database_url())}  |  "
-                                     f"Signed in as {ctx.user.username} ({ctx.user.role.label})")
+        self.statusBar().showMessage(f"Connected to {describe_url(get_database_url())}")
 
         # Pages filtered by permission ------------------------------------------------
         c = ctx.can
         self.pages: list[Page] = []
         # Charts and figures live in the separate EOS Dashboard app (Managers and Admins).
+        self._section("Sales")
         if c(Perm.VIEW_SALES_ORDERS):
             self._add("Customer Orders", SalesOrdersPage(ctx))
         if c(Perm.VIEW_INVOICES):
             self._add("Invoices", InvoicesPage(ctx))
+        self._section("Stock")
         if c(Perm.VIEW_STOCK):
             self._add("Stock", StockPage(ctx))
         if c(Perm.VIEW_PURCHASE_ORDERS):
             self._add("Purchase Orders", PurchaseOrdersPage(ctx))
+        self._section("Records")
         if c(Perm.VIEW_PRODUCTS):
             self._add("Products", ProductsPage(ctx))
         if c(Perm.VIEW_CUSTOMERS):
@@ -124,39 +123,57 @@ class MainWindow(QMainWindow):
             self._add("Warehouses", WarehousesPage(ctx))
         if c(Perm.EDIT_DEPARTMENTS):
             self._add("Departments", DepartmentsPage(ctx))
+        self._section("Reports")
         if c(Perm.VIEW_STOCK_REPORTS) or c(Perm.VIEW_SALES_PERFORMANCE):
             self._add("Reports", ReportsPage(ctx))
+        self._section("Administration")
         if c(Perm.MANAGE_USERS):
             self._add("Users & Roles", UsersPage(ctx))
         if c(Perm.VIEW_AUDIT_LOG):
             self._add("Audit Log", AuditLogPage(ctx))
         if c(Perm.MANAGE_SETTINGS):
             self._add("Company Settings", SettingsPage(ctx))
+        self._section(None)
         self.nav.currentRowChanged.connect(self._switch)
-        self.nav.setCurrentRow(0)
+        self.navigate(self.pages[0].title) if self.pages else None
 
         ctx.listeners.append(self.refresh_current)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start(AUTO_REFRESH_MS)
 
+    _pending_section: str | None = None
+
+    def _section(self, name: str | None) -> None:
+        """Start a group in the menu; its heading is only shown if the group gets a screen."""
+        self._pending_section = name
+
     def _add(self, name: str, page: Page) -> None:
+        if self._pending_section:
+            head = QListWidgetItem(self._pending_section.upper(), self.nav)
+            head.setFlags(Qt.NoItemFlags)
+            self._pending_section = None
         page.title = name
         self.pages.append(page)
         self.stack.addWidget(page)
-        QListWidgetItem(name, self.nav)
+        item = QListWidgetItem(name, self.nav)
+        item.setData(Qt.UserRole, len(self.pages) - 1)
 
     def navigate(self, name: str) -> None:
-        for i, p in enumerate(self.pages):
-            if p.title == name:
-                self.nav.setCurrentRow(i)
+        for row in range(self.nav.count()):
+            item = self.nav.item(row)
+            idx = item.data(Qt.UserRole)
+            if idx is not None and self.pages[idx].title == name:
+                self.nav.setCurrentRow(row)
                 return
 
     def _switch(self, row: int) -> None:
-        if row < 0:
+        item = self.nav.item(row) if row >= 0 else None
+        idx = item.data(Qt.UserRole) if item else None
+        if idx is None:
             return
-        self.stack.setCurrentIndex(row)
-        self.page_title.setText(self.pages[row].title)
+        self.stack.setCurrentIndex(idx)
+        self.page_title.setText(self.pages[idx].title)
         self.refresh_current()
 
     def refresh_current(self) -> None:

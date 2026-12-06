@@ -27,7 +27,8 @@ from .login import ChangePasswordDialog, LoginDialog, describe_url
 from .pages.dashboard import DashboardPage
 from .pdf_export import render_widget_pdf
 from .style import QSS
-from .widgets import AppContext, date_edit, date_value, guide_button, run_service, training_banner
+from .widgets import (AppContext, account_button, date_edit, date_value, guide_button, run_service,
+                      top_button, training_banner)
 
 REFRESH_MS = 5 * 60 * 1000          # meeting screens: fresh figures every 5 minutes
 
@@ -61,15 +62,10 @@ class DashboardWindow(QMainWindow):
         self.updated = QLabel()
         self.updated.setObjectName("Hint")
         tl.addWidget(self.updated)
-        refresh = QPushButton("Refresh")
+        refresh = top_button("Refresh", "Reload the latest figures (F5). Also refreshes every 5 minutes.")
         refresh.setShortcut("F5")
-        refresh.setToolTip("Reload the latest figures (F5). Also refreshes every 5 minutes.")
         refresh.clicked.connect(self.refresh)
-        pw = QPushButton("Change password")
-        pw.clicked.connect(self._password)
-        out = QPushButton("Sign out")
-        out.clicked.connect(self._logout)
-        for b in (guide_button(), refresh, pw, out):
+        for b in (guide_button(), refresh, account_button(ctx.user, self._password, self._logout, "Sign out")):
             tl.addWidget(b)
         lay.addWidget(self.top)
         self.banner = training_banner() if ctx.training else None
@@ -79,9 +75,9 @@ class DashboardWindow(QMainWindow):
         # Filter bar: applies to every tab ----------------------------------------------------
         self.filter_bar = QFrame()
         self.filter_bar.setObjectName("FilterBar")
-        self.filter_bar.setStyleSheet("#FilterBar { background: #F7F9F8; }")
+        self.filter_bar.setStyleSheet("#FilterBar { background: white; }")
         fl = QHBoxLayout(self.filter_bar)
-        fl.setContentsMargins(18, 10, 18, 4)
+        fl.setContentsMargins(18, 8, 18, 0)
         self.back_btn = QPushButton("◀ Back")
         self.back_btn.setToolTip("Return to the previous view (Alt+Left)")
         self.back_btn.clicked.connect(self.back)
@@ -132,8 +128,10 @@ class DashboardWindow(QMainWindow):
         # Tabs ---------------------------------------------------------------------------------
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.setStyleSheet("QTabWidget::pane { border: none; background: #F7F9F8; }"
-                                "QTabBar::tab { padding: 8px 20px; }")
+        self.tabs.setStyleSheet("QTabWidget::pane { border: none; background: #F5F7F6; }"
+                                "QTabBar { background: white; border-bottom: 1px solid #DFE6E2; }"
+                                "QTabBar::tab { padding: 10px 20px; }"
+                                "QTabBar::tab:first { margin-left: 12px; }")
         self.tab_keys: list[str] = []
         self.overview = DashboardPage(ctx, self.filters, self.drill)
         self._add_tab("overview", self.overview, "Overview")
@@ -148,8 +146,7 @@ class DashboardWindow(QMainWindow):
         self.dirty: set[int] = set()
         lay.addWidget(self.tabs, 1)
 
-        self.statusBar().showMessage(f"Connected to {describe_url(get_database_url())} (read-only)  |  "
-                                     f"Signed in as {ctx.user.full_name} ({ctx.user.role.label})  |  "
+        self.statusBar().showMessage(f"Connected to {describe_url(get_database_url())} (read-only)  ·  "
                                      f"Version {APP_VERSION}")
         self._load_filters()
         self.period.currentIndexChanged.connect(self._period_changed)

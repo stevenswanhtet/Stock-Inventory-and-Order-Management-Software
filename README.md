@@ -29,7 +29,7 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 
 A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 
-**User guide:** [`docs/User-Guide.pdf`](docs/User-Guide.pdf) has step-by-step instructions for every screen and a first-time setup checklist (company details, warehouses, users, suppliers, products, customers, opening stock). It is also built into both apps: click **User guide** (or press F1). To rebuild it after changing the app, run `tools/capture_guide_screens.py` and then `tools/make_user_guide.py`.
+**User guide:** [`docs/User-Guide.pdf`](docs/User-Guide.pdf) has step-by-step instructions for every screen and a first-time setup checklist (company details, warehouses, users, suppliers, products, customers, opening stock). It is also built into both apps: click **Help** (or press F1). To rebuild it after changing the app, run `tools/capture_guide_screens.py` and then `tools/make_user_guide.py`.
 
 ## Roles
 

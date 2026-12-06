@@ -81,7 +81,7 @@ P = {p.title: p for p in w.pages}
 
 
 def go(title):
-    w.nav.setCurrentRow(w.pages.index(P[title]))
+    w.navigate(title)
     app.processEvents()
 
 

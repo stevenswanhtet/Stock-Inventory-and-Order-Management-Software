@@ -321,7 +321,7 @@ class SalesOrdersPage(Page):
                 Column("Lines", True)]
         if self.show_money:
             cols.append(Column(f"Total ({ctx.currency})", True))
-        cols += [Column("Created by"), Column("Status")]
+        cols += [Column("Status")]
         self.table = DataTable(cols)
         self.table.activated_id.connect(self._view)
         self.table.itemSelectionChanged.connect(self._update_buttons)
@@ -344,7 +344,7 @@ class SalesOrdersPage(Page):
                 if self.show_money:
                     t = sales.order_totals(o, dec).total
                     cells.append((self.ctx.money(t), t))
-                cells += [o.created_by.full_name if o.created_by else "", o.status]
+                cells += [o.status]
                 out.append((o.id, cells, o.status, o.created_by_id))
             return out
         rows = run_service(self, load)

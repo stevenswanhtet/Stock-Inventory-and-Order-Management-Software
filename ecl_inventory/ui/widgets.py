@@ -66,19 +66,47 @@ def guide_button() -> QPushButton:
     from PySide6.QtGui import QDesktopServices
 
     from ..config import user_guide_path
-    b = QPushButton("User guide")
-    b.setToolTip("Step-by-step instructions for every screen (PDF)")
+    b = QPushButton("Help")
+    b.setObjectName("TopButton")
+    b.setToolTip("Open the user guide: step-by-step instructions for every screen (F1)")
     b.setShortcut("F1")
     b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_guide_path()))))
     return b
 
 
+def top_button(text: str, tip: str = "") -> QPushButton:
+    """Quiet, borderless button for the top bar."""
+    b = QPushButton(text)
+    b.setObjectName("TopButton")
+    b.setToolTip(tip)
+    return b
+
+
+def account_button(user: CurrentUser, on_password: Callable[[], None],
+                   on_logout: Callable[[], None], logout_text: str = "Log out") -> QWidget:
+    """Top-bar menu with the signed-in person: change password and log out."""
+    from PySide6.QtWidgets import QMenu, QToolButton
+    b = QToolButton()
+    b.setObjectName("TopButton")
+    b.setText(user.full_name)
+    b.setToolTip(f"Signed in as {user.username} ({user.role.label})")
+    b.setPopupMode(QToolButton.InstantPopup)
+    menu = QMenu(b)
+    head = menu.addAction(f"{user.full_name} · {user.role.label}")
+    head.setEnabled(False)
+    menu.addSeparator()
+    menu.addAction("Change password…", on_password)
+    menu.addAction(logout_text, on_logout)
+    b.setMenu(menu)
+    return b
+
+
 def training_banner() -> QLabel:
     """Amber strip shown on every screen when connected to the practice database."""
-    lab = QLabel("TRAINING DATABASE  ·  sample records for practice, not real business data")
+    lab = QLabel("<b>Training database</b> &nbsp;·&nbsp; sample records for practice, not real business data")
     lab.setAlignment(Qt.AlignCenter)
-    lab.setStyleSheet("background:#FFF4D6; color:#7A4B00; font-weight:600; padding:5px;"
-                      "border-bottom:1px solid #F0D28A;")
+    lab.setStyleSheet("background:#FFF4D6; color:#7A4B00; padding:4px; font-size:9pt;"
+                      "border-bottom:1px solid #F3DFA8;")
     return lab
 
 
@@ -181,20 +209,24 @@ class DataTable(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setAlternatingRowColors(True)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(28)
+        self.verticalHeader().setDefaultSectionSize(32)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
         self.setSortingEnabled(True)
         hdr = self.horizontalHeader()
         hdr.setSortIndicator(-1, Qt.AscendingOrder)  # keep the service's ordering until clicked
         hdr.setHighlightSections(False)
         for i, c in enumerate(columns):
             if c.stretch:
-                hdr.setSectionResizeMode(i, QHeaderView.Stretch)
+                # Fills the spare width, but never shrinks below a readable size (see _fit).
+                hdr.setSectionResizeMode(i, QHeaderView.Interactive)
+                self.setColumnWidth(i, 220)
             elif c.width:
                 self.setColumnWidth(i, c.width)
             else:
                 hdr.setSectionResizeMode(i, QHeaderView.ResizeToContents)
-            if c.align_right:
-                self.horizontalHeaderItem(i).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.horizontalHeaderItem(i).setTextAlignment(
+                (Qt.AlignRight if c.align_right else Qt.AlignLeft) | Qt.AlignVCenter)
         self.doubleClicked.connect(lambda _i: self.activated_id.emit(self.selected_id()))
 
     def set_rows(self, rows: Iterable[tuple[Any, list[Any]]],
@@ -230,8 +262,30 @@ class DataTable(QTableWidget):
                     item.setFont(f)
                 self.setItem(r, c, item)
         self.setSortingEnabled(True)
+        if status_col is not None:
+            # Status is what people scan for: show it right after the document number.
+            hdr = self.horizontalHeader()
+            if hdr.visualIndex(status_col) != 1:
+                hdr.moveSection(hdr.visualIndex(status_col), 1)
         if keep is not None:
             self.select_id(keep)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Give stretch columns the spare width, keeping them at least 180 px wide."""
+        stretch = [i for i, c in enumerate(self.columns) if c.stretch]
+        if not stretch:
+            return
+        used = sum(self.columnWidth(i) for i in range(self.columnCount()) if i not in stretch)
+        spare = self.viewport().width() - used - 2
+        each = max(180, spare // len(stretch))
+        for i in stretch:
+            if self.columnWidth(i) != each:
+                self.setColumnWidth(i, each)
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self._fit()
 
     def selected_id(self):
         rows = self.selectionModel().selectedRows() if self.selectionModel() else []

@@ -250,13 +250,16 @@ h1("1.5 Sign in")
 steps(["Type your <b>Username</b> and <b>Password</b> and click <b>Sign in</b>.",
        "The first time, you are asked to choose a new password (at least 8 characters, letters "
        "and numbers).",
-       "To change it later, click <b>Change password</b> at the top right.",
-       "When you finish, click <b>Log out</b>, especially on a shared computer."])
+       "To change it later, click <b>your name</b> at the top right and choose <b>Change password…</b>.",
+       "When you finish, click your name and choose <b>Log out</b>, especially on a shared computer."])
 img("signin", 75)
 
 h1("1.6 Finding your way around")
 img("main", 170, "The main window: menu on the left, the chosen screen on the right.")
-steps(["The <b>menu on the left</b> lists the screens your role can use.",
+steps(["The <b>menu on the left</b> lists the screens your role can use, grouped into Sales, Stock, "
+       "Records, Reports and Administration.",
+       "At the top right: <b>Help</b> opens this guide (or press <b>F1</b>), <b>Refresh</b> reloads the "
+       "screen, and <b>your name</b> has Change password and Log out.",
        "Every list has a <b>search box</b>. Click a column heading to sort by it.",
        "Double-click a row to open it.",
        "Lists refresh by themselves every minute. Press <b>F5</b> (or click <b>Refresh</b>) "
@@ -504,7 +507,7 @@ p("EOS Dashboard is a separate app for meetings and for looking into the figures
 steps(["Open <b>EOS Dashboard</b> from the Start menu (or Applications on a Mac).",
        "Sign in with your usual username and password. Sales and Warehouse logins are not accepted.",
        "Figures refresh every 5 minutes. Press <b>F5</b> (or click <b>Refresh</b>) for the latest.",
-       "Click <b>Sign out</b> when you finish."])
+       "When you finish, click your name at the top right and choose <b>Sign out</b>."])
 
 h1("4.2 Choose what to look at")
 p("The bar under the title applies to every tab.")

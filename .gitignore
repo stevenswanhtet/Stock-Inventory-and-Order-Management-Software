@@ -11,3 +11,4 @@ dist/
 deploy/.env
 deploy/backups/
 packaging/Output/
+downloads/

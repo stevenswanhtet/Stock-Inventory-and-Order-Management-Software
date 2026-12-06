@@ -7,8 +7,9 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import (Allocation, Customer, Product, SalesOrder, SalesOrderLine, StockLevel,
-                      Warehouse, utcnow)
+from ..models import (Allocation, Customer, Department, Product, SalesOrder, SalesOrderLine,
+                      StockLevel, User, Warehouse, utcnow)
+from ..security import Role
 from ..security import CurrentUser, Perm
 from . import inventory
 from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
@@ -61,13 +62,61 @@ def order_totals(order: SalesOrder, decimals: int) -> LineAmounts:
                        sum((t.total for t in totals), z))
 
 
+SALES_ROLES = (Role.SALES.value, Role.MANAGER.value, Role.ADMIN.value)
+
+
+def list_salespeople(session: Session, include_inactive: bool = False) -> list[User]:
+    """Users who can be credited with a sale."""
+    q = select(User).where(User.role.in_(SALES_ROLES)).order_by(User.full_name)
+    if not include_inactive:
+        q = q.where(User.active.is_(True))
+    return list(session.scalars(q))
+
+
+def list_departments(session: Session, include_inactive: bool = False) -> list[Department]:
+    q = select(Department).order_by(Department.name)
+    if not include_inactive:
+        q = q.where(Department.active.is_(True))
+    return list(session.scalars(q))
+
+
+def resolve_salesperson(session: Session, user: CurrentUser, salesperson_id: int | None) -> int:
+    """Sales staff always credit themselves; managers may credit any salesperson."""
+    if salesperson_id is None or salesperson_id == user.id:
+        return user.id
+    if not user.can(Perm.VIEW_ALL_SALES):
+        raise ValidationError("You can only record sales under your own name.")
+    sp = get_or_404(session, User, salesperson_id)
+    if not sp.active or sp.role not in SALES_ROLES:
+        raise ValidationError(f"{sp.full_name} cannot be credited with sales.")
+    return sp.id
+
+
+def resolve_department(session: Session, department_id: int | None) -> int:
+    if department_id is None:
+        active = list_departments(session)
+        if len(active) == 1:
+            return active[0].id
+        raise ValidationError("Choose the department this sale belongs to.")
+    dept = get_or_404(session, Department, department_id)
+    if not dept.active:
+        raise ValidationError(f"Department {dept.name} is inactive.")
+    return dept.id
+
+
 def list_orders(session: Session, user: CurrentUser, status: str | None = None,
-                search: str = "") -> list[SalesOrder]:
+                search: str = "", department_id: int | None = None,
+                salesperson_id: int | None = None) -> list[SalesOrder]:
     require(user, Perm.VIEW_SALES_ORDERS)
     q = (select(SalesOrder)
          .options(selectinload(SalesOrder.lines), selectinload(SalesOrder.customer),
-                  selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by))
+                  selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by),
+                  selectinload(SalesOrder.salesperson), selectinload(SalesOrder.department))
          .order_by(SalesOrder.id.desc()))
+    if department_id:
+        q = q.where(SalesOrder.department_id == department_id)
+    if salesperson_id:
+        q = q.where(SalesOrder.salesperson_id == salesperson_id)
     if status:
         q = q.where(SalesOrder.status == status)
     if search:
@@ -80,8 +129,11 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
 
 def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehouse_id: int,
                lines: list[SOLineInput], customer_ref: str = "", delivery_address: str = "",
-               notes: str = "", order_id: int | None = None) -> SalesOrder:
+               notes: str = "", order_id: int | None = None, department_id: int | None = None,
+               salesperson_id: int | None = None) -> SalesOrder:
     require(user, Perm.CREATE_SALES_ORDERS)
+    department_id = resolve_department(session, department_id)
+    salesperson_id = resolve_salesperson(session, user, salesperson_id)
     customer = get_or_404(session, Customer, customer_id)
     if not customer.active:
         raise ValidationError(f"Customer {customer.name} is inactive.")
@@ -103,7 +155,8 @@ def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehou
     else:
         order = SalesOrder(number=next_document_number(session, "SO"), order_date=today(),
                            created_by_id=user.id, status=SOStatus.DRAFT,
-                           customer_id=customer.id, warehouse_id=wh.id)
+                           customer_id=customer.id, warehouse_id=wh.id,
+                           department_id=department_id, salesperson_id=salesperson_id)
         session.add(order)
 
     seen = set()
@@ -132,6 +185,8 @@ def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehou
                                           discount_pct=disc, tax_rate=product.tax_rate))
     order.customer_id = customer.id
     order.warehouse_id = wh.id
+    order.department_id = department_id
+    order.salesperson_id = salesperson_id
     order.customer_ref = customer_ref.strip()
     order.delivery_address = delivery_address.strip() or customer.delivery_address or customer.billing_address
     order.notes = notes.strip()
@@ -143,7 +198,10 @@ def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehou
 def approve_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     """Approve a draft and reserve stock batch-by-batch (first expiry, first out)."""
     require(user, Perm.APPROVE_SALES_ORDERS)
-    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    return _approve(session, user, get_or_404(session, SalesOrder, order_id, lock=True))
+
+
+def _approve(session: Session, user: CurrentUser, order: SalesOrder) -> SalesOrder:
     if order.status != SOStatus.DRAFT:
         raise ValidationError(f"{order.number} is {order.status.lower()}, not a draft.")
     if not order.customer.active:
@@ -162,7 +220,10 @@ def approve_order(session: Session, user: CurrentUser, order_id: int) -> SalesOr
 
 def mark_picked(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     require(user, Perm.PICK_DISPATCH)
-    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    return _pick(session, user, get_or_404(session, SalesOrder, order_id, lock=True))
+
+
+def _pick(session: Session, user: CurrentUser, order: SalesOrder) -> SalesOrder:
     if order.status != SOStatus.APPROVED:
         raise ValidationError(f"{order.number} must be approved before it can be picked.")
     order.status = SOStatus.PICKED
@@ -174,7 +235,10 @@ def mark_picked(session: Session, user: CurrentUser, order_id: int) -> SalesOrde
 
 def dispatch(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     require(user, Perm.PICK_DISPATCH)
-    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    return _dispatch(session, user, get_or_404(session, SalesOrder, order_id, lock=True))
+
+
+def _dispatch(session: Session, user: CurrentUser, order: SalesOrder) -> SalesOrder:
     if order.status != SOStatus.PICKED:
         raise ValidationError(f"{order.number} must be picked before it can be dispatched.")
     for line in order.lines:

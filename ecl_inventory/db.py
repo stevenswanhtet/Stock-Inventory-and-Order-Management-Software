@@ -45,10 +45,112 @@ def get_engine() -> Engine:
     return _engine
 
 
+# Bump when the schema changes, and add an upgrade step to ``_UPGRADES``.
+SCHEMA_VERSION = 2
+
+
+class SchemaMismatch(RuntimeError):
+    pass
+
+
+def _set_version(conn, version: int) -> None:
+    from .models import SchemaInfo
+
+    conn.execute(SchemaInfo.__table__.delete())
+    conn.execute(SchemaInfo.__table__.insert().values(id=1, version=version))
+
+
 def create_schema() -> None:
+    """Create all tables on an empty database and stamp the schema version."""
     from .models import Base
 
-    Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        if database_version(conn) is None:
+            _set_version(conn, SCHEMA_VERSION)
+
+
+def database_version(conn=None) -> int | None:
+    from sqlalchemy import inspect, select
+
+    from .models import SchemaInfo
+
+    def read(c):
+        insp = inspect(c)
+        if not insp.has_table("schema_info"):
+            # Databases made by the first release had no version table.
+            return 1 if insp.has_table("users") else None
+        return c.execute(select(SchemaInfo.version)).scalar()
+    if conn is not None:
+        return read(conn)
+    with get_engine().connect() as c:
+        return read(c)
+
+
+def _upgrade_to_2(conn) -> None:
+    """Departments and salesperson tracking; cost captured on invoice lines."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(conn)
+
+    def add(table: str, column: str, ddl: str) -> None:
+        if column not in {c["name"] for c in insp.get_columns(table)}:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+    for table in ("sales_orders", "invoices"):
+        add(table, "department_id", "INTEGER REFERENCES departments(id)")
+        add(table, "salesperson_id", "INTEGER REFERENCES users(id)")
+    if "unit_cost" not in {c["name"] for c in insp.get_columns("invoice_lines")}:
+        add("invoice_lines", "unit_cost", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
+        # Best available estimate of cost for past sales: the product's cost price.
+        conn.execute(text("UPDATE invoice_lines SET unit_cost = COALESCE((SELECT p.cost_price FROM "
+                          "products p WHERE p.id = invoice_lines.product_id), 0)"))
+    # Existing sales were made by whoever entered them.
+    conn.execute(text("UPDATE sales_orders SET salesperson_id = created_by_id WHERE salesperson_id IS NULL"))
+    conn.execute(text("UPDATE invoices SET salesperson_id = (SELECT o.salesperson_id FROM sales_orders o "
+                      "WHERE o.id = invoices.order_id) WHERE salesperson_id IS NULL"))
+    if not conn.execute(text("SELECT COUNT(*) FROM departments")).scalar():
+        from .seed import DEPARTMENTS
+        for code, name in DEPARTMENTS:
+            conn.execute(text("INSERT INTO departments (code, name, active) VALUES (:c, :n, :a)"),
+                         {"c": code, "n": name, "a": True})
+
+
+# version -> function(connection) that upgrades from version-1 to version.
+_UPGRADES: dict = {2: _upgrade_to_2}
+
+
+def upgrade_schema() -> tuple[int | None, int]:
+    """Bring an existing database up to SCHEMA_VERSION. Needs the owner login."""
+    from .models import Base
+
+    engine = get_engine()
+    before = database_version()
+    if before is not None and before > SCHEMA_VERSION:
+        raise SchemaMismatch(f"Database is version {before}; this app only knows {SCHEMA_VERSION}.")
+    Base.metadata.create_all(engine)            # adds any brand-new tables
+    with engine.begin() as conn:
+        v = before or SCHEMA_VERSION
+        for target in range(v + 1, SCHEMA_VERSION + 1):
+            _UPGRADES[target](conn)
+        _set_version(conn, SCHEMA_VERSION)
+    return before, SCHEMA_VERSION
+
+
+def is_local_sqlite() -> bool:
+    return get_engine().dialect.name == "sqlite"
+
+
+def check_schema() -> None:
+    """Raise SchemaMismatch with a user-friendly message if app and database disagree."""
+    v = database_version()
+    if v is None or v == SCHEMA_VERSION:
+        return
+    if v > SCHEMA_VERSION:
+        raise SchemaMismatch("The database has been upgraded for a newer version of this app. "
+                             "Please install the latest version.")
+    raise SchemaMismatch("The database needs upgrading before this version of the app can use it. "
+                         "Ask your administrator to run the database upgrade.")
 
 
 @contextmanager

@@ -44,8 +44,10 @@ class ConnectionDialog(QDialog):
         self.pw = QLineEdit()
         self.pw.setEchoMode(QLineEdit.Password)
         self.ssl = QComboBox()
-        for mode in ["prefer", "require", "verify-full", "disable"]:
+        for mode in ["require", "verify-full", "prefer", "disable"]:
             self.ssl.addItem(mode, mode)
+        self.ssl.setToolTip("Use 'require' (encrypted) for a cloud database. "
+                            "'disable' is only for a server on the same office network.")
         form.addRow("Type", self.kind)
         form.addRow("Server host", self.host)
         form.addRow("Port", self.port)
@@ -275,12 +277,27 @@ class LoginDialog(QDialog):
         with db.session_scope() as s:
             return users.user_count(s) == 0
 
+    def _schema_ok(self) -> bool:
+        """Make sure this version of the app and the database structure match."""
+        try:
+            db.check_schema()
+            return True
+        except db.SchemaMismatch as exc:
+            if db.is_local_sqlite() and (db.database_version() or 0) < db.SCHEMA_VERSION:
+                # The local demo database belongs to this PC: upgrade it in place.
+                db.upgrade_schema()
+                return True
+            QMessageBox.warning(self, "Database version", str(exc))
+            return False
+
     def _login(self):
         self.error.clear()
         try:
             if self._needs_setup():
                 if FirstRunDialog(self).exec():
                     self.password.clear()
+                return
+            if not self._schema_ok():
                 return
             with db.session_scope() as s:
                 self.user = users.authenticate(s, self.username.text(), self.password.text())

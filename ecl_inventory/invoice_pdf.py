@@ -15,7 +15,6 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (BaseDocTemplate, Frame, KeepTogether, PageTemplate, Paragraph,
                                 Spacer, Table, TableStyle)
 
-from .config import resource_path
 from .models import CompanySettings, Invoice
 from .numwords import amount_in_words
 
@@ -70,11 +69,10 @@ S = {
 
 def _logo_reader(settings: CompanySettings) -> ImageReader | None:
     try:
+        # Only the billing company's own uploaded logo (Company Settings) is printed;
+        # without one the header shows the company name alone.
         if settings.logo_png:
             return ImageReader(io.BytesIO(settings.logo_png))
-        path = resource_path("assets", "logo.png")
-        if path.exists():
-            return ImageReader(str(path))
     except Exception:  # noqa: BLE001 - a broken logo must never block invoicing
         return None
     return None
@@ -137,6 +135,8 @@ class _InvoiceDoc(BaseDocTemplate):
                 ("Due Date", fmt_date(inv.due_date)), ("Order No.", inv.order.number if inv.order else "")]
         if inv.customer_ref:
             meta.append(("Customer PO", inv.customer_ref))
+        if inv.salesperson is not None:
+            meta.append(("Sales Rep", inv.salesperson.full_name))
         y = top - 14 * mm
         for label, value in meta:
             canv.setFont("Helvetica", 8)

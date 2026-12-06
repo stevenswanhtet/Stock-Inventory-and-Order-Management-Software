@@ -34,8 +34,10 @@ def engine(tmp_path):
 def world(engine):
     """Admin + one user per role, two warehouses, two products, a customer and supplier."""
     with db.session_scope() as s:
-        admin = bootstrap(s, "admin", "Admin12345")
+        admin = bootstrap(s, "admin", "Admin12345", standard_setup=False)
         out = {"admin": admin}
+        # One active department: orders without a department are filed under it.
+        out["euc"] = catalog.save_department(s, admin, {"code": "EUC", "name": "Eucalyptus"}).id
         for role in (Role.MANAGER, Role.SALES, Role.WAREHOUSE):
             u = users.create_user(s, admin, username=role.value, full_name=role.label, role=role,
                                   password="Passw0rd1", must_change_password=False)

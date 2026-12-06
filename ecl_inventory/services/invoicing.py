@@ -11,17 +11,21 @@ from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder
 from ..security import CurrentUser, Perm
 from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
-from .sales import SOStatus, line_amounts
+from . import sales as sales_service
+from .sales import SOLineInput, SOStatus, line_amounts
 
 PAYMENT_METHODS = ["Bank transfer", "Cash", "Cheque", "Mobile payment", "Other"]
 INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID"]
 
 
 def create_invoice(session: Session, user: CurrentUser, order_id: int,
-                   issue_date: dt.date | None = None, notes: str = "") -> Invoice:
+                   issue_date: dt.date | None = None, notes: str = "",
+                   bill_to_name: str | None = None, bill_to_address: str | None = None) -> Invoice:
     """Invoice a dispatched order. One invoice line per product batch shipped."""
     require(user, Perm.CREATE_INVOICES)
     order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if issue_date and issue_date > today():
+        raise ValidationError("Invoice date cannot be in the future.")
     if order.status != SOStatus.DISPATCHED:
         raise ValidationError(f"{order.number} must be dispatched before it can be invoiced "
                               f"(currently {order.status.lower()}).")
@@ -37,8 +41,10 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
     inv = Invoice(
         number=next_document_number(session, "INV", issue_date), order_id=order.id,
         customer_id=customer.id, issue_date=issue_date,
+        department_id=order.department_id, salesperson_id=order.salesperson_id,
         due_date=issue_date + dt.timedelta(days=terms),
-        bill_to_name=customer.name, bill_to_address=customer.billing_address,
+        bill_to_name=(bill_to_name or "").strip() or customer.name,
+        bill_to_address=customer.billing_address if bill_to_address is None else bill_to_address.strip(),
         bill_to_tax_id=customer.tax_id, ship_to_address=order.delivery_address,
         customer_ref=order.customer_ref, notes=notes.strip(), created_by_id=user.id,
         subtotal=Decimal(0), discount_total=Decimal(0), tax_total=Decimal(0), total=Decimal(0),
@@ -58,6 +64,7 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
                 expiry_date=batch.expiry_date if batch else None, unit=product.unit,
                 quantity=qty, unit_price=line.unit_price, discount_pct=line.discount_pct,
                 tax_rate=line.tax_rate, net_amount=amt.net, tax_amount=amt.tax, line_total=amt.total,
+                unit_cost=(batch.unit_cost if batch else None) or product.cost_price or Decimal(0),
             ))
             gross_total += amt.gross
             disc_total += amt.discount
@@ -74,11 +81,43 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
     return inv
 
 
+def quick_invoice(session: Session, user: CurrentUser, *, department_id: int, customer_id: int,
+                  warehouse_id: int, lines: list[SOLineInput], salesperson_id: int | None = None,
+                  issue_date: dt.date | None = None, customer_ref: str = "",
+                  delivery_address: str = "", notes: str = "", bill_to_name: str | None = None,
+                  bill_to_address: str | None = None) -> Invoice:
+    """Create an invoice directly from a filled-in form.
+
+    In one transaction this records an order, reserves stock first-expiry-first-out,
+    deducts it from the warehouse and issues the invoice. If anything fails (e.g. not
+    enough stock) nothing is saved.
+    """
+    require(user, Perm.QUICK_INVOICE, Perm.CREATE_SALES_ORDERS, Perm.CREATE_INVOICES)
+    order = sales_service.save_order(
+        session, user, customer_id=customer_id, warehouse_id=warehouse_id, lines=lines,
+        customer_ref=customer_ref, delivery_address=delivery_address,
+        notes=("Quick invoice. " + notes).strip(), department_id=department_id,
+        salesperson_id=salesperson_id)
+    sales_service._approve(session, user, order)
+    sales_service._pick(session, user, order)
+    sales_service._dispatch(session, user, order)
+    inv = create_invoice(session, user, order.id, issue_date=issue_date, notes=notes,
+                         bill_to_name=bill_to_name, bill_to_address=bill_to_address)
+    audit(session, user, "quick_invoice", "invoice", inv.id, f"{inv.number} ({order.number})")
+    return inv
+
+
 def list_invoices(session: Session, user: CurrentUser, status: str | None = None,
-                  search: str = "", customer_id: int | None = None) -> list[Invoice]:
+                  search: str = "", customer_id: int | None = None,
+                  department_id: int | None = None, salesperson_id: int | None = None) -> list[Invoice]:
     require(user, Perm.VIEW_INVOICES)
-    q = (select(Invoice).options(selectinload(Invoice.customer), selectinload(Invoice.order))
+    q = (select(Invoice).options(selectinload(Invoice.customer), selectinload(Invoice.order),
+                                 selectinload(Invoice.salesperson), selectinload(Invoice.department))
          .order_by(Invoice.id.desc()))
+    if department_id:
+        q = q.where(Invoice.department_id == department_id)
+    if salesperson_id:
+        q = q.where(Invoice.salesperson_id == salesperson_id)
     if customer_id:
         q = q.where(Invoice.customer_id == customer_id)
     if search:

@@ -1,4 +1,4 @@
-name: Build Windows app
+name: Build Windows and Mac apps
 
 on:
   push:
@@ -55,3 +55,21 @@ jobs:
         with:
           name: EucalyptusInventory-portable
           path: dist/EucalyptusInventory/
+
+  macos:
+    needs: test
+    runs-on: macos-latest        # Apple Silicon (M1 and later)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: pyinstaller packaging/ecl_inventory.spec --noconfirm
+      - name: Zip the app (ditto keeps the bundle's links and permissions)
+        run: ditto -c -k --keepParent dist/EucalyptusInventory.app EucalyptusInventory-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EucalyptusInventory-mac
+          path: EucalyptusInventory-mac.zip
+

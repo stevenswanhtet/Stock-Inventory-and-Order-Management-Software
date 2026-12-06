@@ -1,11 +1,13 @@
 # PyInstaller build spec.   Run from the repository root:
 #     pyinstaller packaging/ecl_inventory.spec --noconfirm
-# Output: dist/EucalyptusInventory/EucalyptusInventory.exe
+# Output on Windows: dist/EucalyptusInventory/EucalyptusInventory.exe
+# Output on macOS:   dist/EucalyptusInventory.app
 import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent
-icon = str(ROOT / "ecl_inventory" / "assets" / "icon.ico")
+MAC = sys.platform == "darwin"
+icon = str(ROOT / "packaging" / "icon.icns") if MAC else str(ROOT / "ecl_inventory" / "assets" / "icon.ico")
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
@@ -29,4 +31,27 @@ exe = EXE(
     console=False,          # GUI app: no black console window
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="EucalyptusInventory")
+# Console twin for administrator commands (setup-live, upgrade-db, init-db) on Windows,
+# where the windowed app above cannot print to a Command Prompt.
+extra = [] if MAC else [EXE(
+    pyz, a.scripts, [],
+    exclude_binaries=True,
+    name="EucalyptusInventoryAdmin",
+    icon=icon,
+    console=True,
+    upx=False,
+)]
+coll = COLLECT(exe, *extra, a.binaries, a.datas, strip=False, upx=False, name="EucalyptusInventory")
+if MAC:
+    app = BUNDLE(
+        coll,
+        name="EucalyptusInventory.app",
+        icon=icon,
+        bundle_identifier="com.eucalyptus.inventory",
+        info_plist={
+            "CFBundleDisplayName": "Eucalyptus Inventory",
+            "CFBundleShortVersionString": "1.1.0",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+        },
+    )

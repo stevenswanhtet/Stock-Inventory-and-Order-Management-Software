@@ -51,7 +51,7 @@ class CompanySettings(Base):
     __tablename__ = "company_settings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    company_name: Mapped[str] = mapped_column(String(200), default="Eucalyptus Co.Ltd")
+    company_name: Mapped[str] = mapped_column(String(200), default="EOS Distribution")
     address: Mapped[str] = mapped_column(Text, default="")
     phone: Mapped[str] = mapped_column(String(100), default="")
     email: Mapped[str] = mapped_column(String(120), default="")
@@ -67,6 +67,30 @@ class CompanySettings(Base):
     expiry_warning_days: Mapped[int] = mapped_column(Integer, default=90)
     min_shelf_life_days: Mapped[int] = mapped_column(Integer, default=0)
     logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+
+class SchemaInfo(Base):
+    """Records which schema version the database is on (see ``db.SCHEMA_VERSION``)."""
+
+    __tablename__ = "schema_info"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Department(Base):
+    """Business unit an order/invoice belongs to (e.g. 'Ri and Co', 'Eucalyptus').
+
+    Used for reporting only; invoices are always issued in the company's name.
+    """
+
+    __tablename__ = "departments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(20), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class DocumentSequence(Base):
@@ -304,6 +328,10 @@ class SalesOrder(Base):
     number: Mapped[str] = mapped_column(String(30), unique=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True,
+                                                      index=True)
+    salesperson_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True,
+                                                       index=True)
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
     order_date: Mapped[dt.date] = mapped_column(Date)
     customer_ref: Mapped[str] = mapped_column(String(60), default="")
@@ -320,6 +348,8 @@ class SalesOrder(Base):
 
     customer: Mapped[Customer] = relationship()
     warehouse: Mapped[Warehouse] = relationship()
+    department: Mapped[Department | None] = relationship()
+    salesperson: Mapped[User | None] = relationship(foreign_keys=[salesperson_id])
     created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
     approved_by: Mapped[User | None] = relationship(foreign_keys=[approved_by_id])
     picked_by: Mapped[User | None] = relationship(foreign_keys=[picked_by_id])
@@ -376,6 +406,10 @@ class Invoice(Base):
     number: Mapped[str] = mapped_column(String(30), unique=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("sales_orders.id"), unique=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True,
+                                                      index=True)
+    salesperson_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True,
+                                                       index=True)
     issue_date: Mapped[dt.date] = mapped_column(Date)
     due_date: Mapped[dt.date] = mapped_column(Date, index=True)
     # Customer details are copied so a reprint always matches the original.
@@ -395,7 +429,9 @@ class Invoice(Base):
 
     order: Mapped[SalesOrder] = relationship(back_populates="invoice")
     customer: Mapped[Customer] = relationship()
-    created_by: Mapped[User | None] = relationship()
+    department: Mapped[Department | None] = relationship()
+    salesperson: Mapped[User | None] = relationship(foreign_keys=[salesperson_id])
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
     lines: Mapped[list["InvoiceLine"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.position")
     payments: Mapped[list["Payment"]] = relationship(
@@ -434,6 +470,8 @@ class InvoiceLine(Base):
     net_amount: Mapped[Decimal] = mapped_column(Money)   # after discount, before tax
     tax_amount: Mapped[Decimal] = mapped_column(Money)
     line_total: Mapped[Decimal] = mapped_column(Money)
+    # Purchase cost of the batch shipped (per unit), for margin reporting. Not printed.
+    unit_cost: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
 
     invoice: Mapped[Invoice] = relationship(back_populates="lines")
 

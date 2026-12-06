@@ -19,12 +19,14 @@ from pathlib import Path
 
 APP_NAME = "EucalyptusInventory"
 APP_TITLE = "Eucalyptus Co.Ltd - Inventory & Orders"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 
 def config_dir() -> Path:
     if sys.platform.startswith("win"):
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     path = base / APP_NAME

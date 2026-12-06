@@ -1,7 +1,7 @@
 ; Inno Setup script - builds EucalyptusInventory-Setup-<version>.exe
 ; Build the PyInstaller folder first, then:  iscc packaging\installer.iss
 #define AppName "Eucalyptus Inventory"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppPublisher "Eucalyptus Co.Ltd"
 #define AppExe "EucalyptusInventory.exe"
 

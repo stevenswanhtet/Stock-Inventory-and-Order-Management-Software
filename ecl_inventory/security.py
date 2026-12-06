@@ -38,6 +38,7 @@ class Perm(str, enum.Enum):
     VIEW_SUPPLIERS = "view_suppliers"
     EDIT_SUPPLIERS = "edit_suppliers"
     EDIT_WAREHOUSES = "edit_warehouses"
+    EDIT_DEPARTMENTS = "edit_departments"
     # Stock
     VIEW_STOCK = "view_stock"
     ADJUST_STOCK = "adjust_stock"
@@ -56,10 +57,13 @@ class Perm(str, enum.Enum):
     VIEW_INVOICES = "view_invoices"
     CREATE_INVOICES = "create_invoices"
     RECORD_PAYMENTS = "record_payments"
+    QUICK_INVOICE = "quick_invoice"          # invoice + deduct stock in one step
     # Reports
     VIEW_STOCK_REPORTS = "view_stock_reports"
     VIEW_FINANCIAL_REPORTS = "view_financial_reports"
     VIEW_AUDIT_LOG = "view_audit_log"
+    VIEW_SALES_PERFORMANCE = "view_sales_performance"   # own figures unless VIEW_ALL_SALES
+    VIEW_ALL_SALES = "view_all_sales"                   # every salesperson's figures
 
 
 _ALL = frozenset(Perm)
@@ -72,8 +76,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
         Perm.VIEW_CUSTOMERS, Perm.EDIT_CUSTOMERS,
         Perm.VIEW_STOCK,
         Perm.VIEW_SALES_ORDERS, Perm.CREATE_SALES_ORDERS,
-        Perm.VIEW_INVOICES, Perm.CREATE_INVOICES, Perm.RECORD_PAYMENTS,
-        Perm.VIEW_STOCK_REPORTS,
+        Perm.VIEW_INVOICES, Perm.CREATE_INVOICES, Perm.RECORD_PAYMENTS, Perm.QUICK_INVOICE,
+        Perm.VIEW_STOCK_REPORTS, Perm.VIEW_SALES_PERFORMANCE,
     }),
     Role.WAREHOUSE: frozenset({
         Perm.VIEW_PRODUCTS,

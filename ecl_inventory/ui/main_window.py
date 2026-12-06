@@ -13,7 +13,8 @@ from .login import ChangePasswordDialog, describe_url
 from .pages.admin import AuditLogPage, SettingsPage, UsersPage
 from .pages.dashboard import DashboardPage
 from .pages.invoices import InvoicesPage
-from .pages.masterdata import CustomersPage, ProductsPage, SuppliersPage, WarehousesPage
+from .pages.masterdata import (CustomersPage, DepartmentsPage, ProductsPage, SuppliersPage,
+                               WarehousesPage)
 from .pages.purchasing import PurchaseOrdersPage
 from .pages.reports import ReportsPage
 from .pages.sales import SalesOrdersPage
@@ -39,7 +40,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         # Sidebar ---------------------------------------------------------------
-        side = QFrame()
+        self.side = side = QFrame()
         side.setObjectName("Sidebar")
         side.setFixedWidth(230)
         sl = QVBoxLayout(side)
@@ -72,7 +73,7 @@ class MainWindow(QMainWindow):
         # Content ---------------------------------------------------------------
         right = QVBoxLayout()
         right.setSpacing(0)
-        top = QFrame()
+        self.top = top = QFrame()
         top.setObjectName("TopBar")
         tl = QHBoxLayout(top)
         tl.setContentsMargins(18, 10, 18, 10)
@@ -103,7 +104,7 @@ class MainWindow(QMainWindow):
         # Pages filtered by permission ------------------------------------------------
         c = ctx.can
         self.pages: list[Page] = []
-        self._add("Dashboard", DashboardPage(ctx, self.navigate))
+        self._add("Dashboard", DashboardPage(ctx, self.navigate, self.set_presentation))
         if c(Perm.VIEW_SALES_ORDERS):
             self._add("Customer Orders", SalesOrdersPage(ctx))
         if c(Perm.VIEW_INVOICES):
@@ -120,7 +121,9 @@ class MainWindow(QMainWindow):
             self._add("Suppliers", SuppliersPage(ctx))
         if c(Perm.EDIT_WAREHOUSES):
             self._add("Warehouses", WarehousesPage(ctx))
-        if c(Perm.VIEW_STOCK_REPORTS):
+        if c(Perm.EDIT_DEPARTMENTS):
+            self._add("Departments", DepartmentsPage(ctx))
+        if c(Perm.VIEW_STOCK_REPORTS) or c(Perm.VIEW_SALES_PERFORMANCE):
             self._add("Reports", ReportsPage(ctx))
         if c(Perm.MANAGE_USERS):
             self._add("Users & Roles", UsersPage(ctx))
@@ -135,6 +138,23 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start(AUTO_REFRESH_MS)
+
+    def set_presentation(self, on: bool) -> None:
+        """Full-screen dashboard for meetings: hide navigation and chrome."""
+        for w in (self.side, self.top, self.statusBar()):
+            w.setVisible(not on)
+        if on:
+            self._was_maximized = self.isMaximized()
+            self.showFullScreen()
+        elif self.isFullScreen():
+            self.showMaximized() if getattr(self, "_was_maximized", False) else self.showNormal()
+
+    def keyPressEvent(self, e):  # noqa: N802
+        page = self.stack.currentWidget()
+        if e.key() == Qt.Key_Escape and getattr(page, "presenting", False):
+            page.toggle_presentation(False)
+            return
+        super().keyPressEvent(e)
 
     def _add(self, name: str, page: Page) -> None:
         page.title = name

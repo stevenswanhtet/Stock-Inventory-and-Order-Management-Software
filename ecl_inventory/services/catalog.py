@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import CompanySettings, Customer, Product, Supplier, Warehouse
+from ..models import CompanySettings, Customer, Department, Product, Supplier, Warehouse
 from ..security import CurrentUser, Perm
 from .common import ValidationError, audit, get_or_404, get_settings, require, to_decimal
 
@@ -232,6 +232,28 @@ def save_warehouse(session: Session, user: CurrentUser, data: dict, warehouse_id
 
 def official_warehouse(session: Session) -> Warehouse | None:
     return session.scalars(select(Warehouse).where(Warehouse.is_official.is_(True))).first()
+
+
+# --- Departments ------------------------------------------------------------
+
+def save_department(session: Session, user: CurrentUser, data: dict,
+                    department_id: int | None = None) -> Department:
+    require(user, Perm.EDIT_DEPARTMENTS)
+    clean: dict[str, Any] = {"code": _text(data, "code", True, "Department code").upper(),
+                             "name": _text(data, "name", True, "Department name")}
+    if "active" in data:
+        clean["active"] = bool(data["active"])
+    _unique(session, Department, Department.code, clean["code"], department_id, "Department code")
+    if department_id:
+        dept = get_or_404(session, Department, department_id)
+        changed = _apply(dept, clean, list(clean))
+        audit(session, user, "update", "department", dept.id, ", ".join(changed))
+    else:
+        dept = Department(**clean)
+        session.add(dept)
+        session.flush()
+        audit(session, user, "create", "department", dept.id, dept.code)
+    return dept
 
 
 # --- Company settings -------------------------------------------------------

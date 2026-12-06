@@ -8,8 +8,8 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import (Batch, Customer, Invoice, InvoiceLine, Product, PurchaseOrder, SalesOrder,
-                      StockLevel, Warehouse)
+from ..models import (Batch, Customer, Department, Invoice, InvoiceLine, Product, PurchaseOrder, SalesOrder,
+                      StockLevel, User, Warehouse)
 from ..security import CurrentUser, Perm
 from .common import get_settings, require, today
 from .purchasing import POStatus
@@ -100,15 +100,17 @@ def stock_summary(session: Session, user: CurrentUser) -> tuple[list[str], list[
                 for p in session.scalars(select(Product).where(Product.active.is_(True))
                                          .order_by(Product.name))}
     rows = session.execute(
-        select(Batch.product_id, Warehouse.code, StockLevel.quantity, StockLevel.reserved, Batch.unit_cost)
-        .join(StockLevel.batch).join(StockLevel.warehouse).where(StockLevel.quantity > 0))
-    for pid, wcode, qty, reserved, cost in rows:
+        select(Batch.product_id, Warehouse.code, StockLevel.quantity, StockLevel.reserved, Batch.unit_cost,
+               Product.cost_price)
+        .join(StockLevel.batch).join(Batch.product).join(StockLevel.warehouse)
+        .where(StockLevel.quantity > 0))
+    for pid, wcode, qty, reserved, cost, list_cost in rows:
         ps = products.get(pid)
         if ps is None:
             continue
         ps.by_warehouse[wcode] = ps.by_warehouse.get(wcode, 0) + qty
         ps.reserved += reserved
-        ps.value += (cost or Decimal(0)) * qty
+        ps.value += (cost or list_cost or Decimal(0)) * qty   # batch cost, else product cost
     return warehouses, list(products.values())
 
 
@@ -169,15 +171,32 @@ class SalesRow:
 
 
 def sales_by(session: Session, user: CurrentUser, start: dt.date, end: dt.date,
-             group: str = "product") -> list[SalesRow]:
-    require(user, Perm.VIEW_FINANCIAL_REPORTS)
+             group: str = "product", department_id: int | None = None,
+             salesperson_id: int | None = None) -> list[SalesRow]:
+    """Invoiced sales grouped by product, customer, salesperson or department.
+
+    Users without VIEW_ALL_SALES (Sales staff) only ever see their own sales.
+    """
+    require(user, Perm.VIEW_SALES_PERFORMANCE)
+    if not user.can(Perm.VIEW_ALL_SALES):
+        salesperson_id = user.id
     q = (select(InvoiceLine, Invoice).join(InvoiceLine.invoice)
          .where(Invoice.issue_date >= start, Invoice.issue_date <= end))
+    if department_id:
+        q = q.where(Invoice.department_id == department_id)
+    if salesperson_id:
+        q = q.where(Invoice.salesperson_id == salesperson_id)
     out: dict[str, SalesRow] = {}
     cust_names = {c.id: (c.code, c.name) for c in session.scalars(select(Customer))}
+    people = {u.id: (u.username, u.full_name) for u in session.scalars(select(User))}
+    depts = {d.id: (d.code, d.name) for d in session.scalars(select(Department))}
     for line, inv in session.execute(q):
         if group == "customer":
             code, name = cust_names.get(inv.customer_id, ("?", inv.bill_to_name))
+        elif group == "salesperson":
+            code, name = people.get(inv.salesperson_id, ("-", "Unassigned"))
+        elif group == "department":
+            code, name = depts.get(inv.department_id, ("-", "Unassigned"))
         else:
             code, name = line.sku, line.description
         r = out.setdefault(code, SalesRow(code, name))

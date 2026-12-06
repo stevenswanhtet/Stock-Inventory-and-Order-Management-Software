@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QCheckBox, QPushButton
 
-from ...models import Customer, Product, Supplier, Warehouse
+from ...models import Customer, Department, Product, Supplier, Warehouse
 from ...security import Perm
 from ...services import catalog
 from ...services.common import get_settings
+from ...services.sales import list_departments
 from ..widgets import Column, DataTable, Field, FormDialog, Page, fmt_rate, primary_button, run_service
 
 
@@ -240,5 +241,37 @@ class WarehousesPage(_MasterPage):
                     "Yes" if w.active else "No"])
             for w in catalog.list_warehouses(s, self.show_inactive.isChecked())
             if not text or text in f"{w.code} {w.name}".lower()])
+        if rows is not None:
+            self.table.set_rows(rows)
+
+
+class DepartmentsPage(_MasterPage):
+    title = "Departments"
+    edit_perm = Perm.EDIT_DEPARTMENTS
+    model = Department
+    entity = "Department"
+
+    def columns(self):
+        return [Column("Code"), Column("Name", stretch=True), Column("Active")]
+
+    def fields(self):
+        return [Field("code", "Code", required=True, hint="Short code, e.g. RICO"),
+                Field("name", "Name", required=True,
+                      hint="Used to group orders, invoices and sales figures. "
+                           "Invoices themselves always show the billing company only."),
+                Field("active", "Active", "bool")]
+
+    def defaults(self, s):
+        return {"active": True}
+
+    def save(self, s, vals, obj_id):
+        return catalog.save_department(s, self.ctx.user, vals, obj_id)
+
+    def refresh(self):
+        text = self.search.text().lower()
+        rows = run_service(self, lambda s: [
+            (d.id, [d.code, d.name, "Yes" if d.active else "No"])
+            for d in list_departments(s, self.show_inactive.isChecked())
+            if not text or text in f"{d.code} {d.name}".lower()])
         if rows is not None:
             self.table.set_rows(rows)

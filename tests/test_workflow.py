@@ -101,7 +101,7 @@ def test_full_order_to_invoice_and_payment(world):
         assert inv.number.startswith("INV-")
         inv_id = inv.id
         pdf = invoice_pdf_bytes(inv, get_settings(s))
-        assert pdf.startswith(b"%PDF") and len(pdf) > 5000
+        assert pdf.startswith(b"%PDF") and len(pdf) > 3000
         assert s.get(sales.SalesOrder, oid).status == SOStatus.INVOICED
 
     with pytest.raises(ValidationError):

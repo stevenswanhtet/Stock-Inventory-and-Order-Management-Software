@@ -143,13 +143,21 @@ class SalesTab(_Tab):
         self.group = QComboBox()
         self.group.addItem("By product", "product")
         self.group.addItem("By customer", "customer")
+        if self.ctx.can(Perm.VIEW_ALL_SALES):
+            self.group.addItem("By salesperson", "salesperson")
+        self.group.addItem("By department", "department")
         t = today()
         self.start = date_edit(t.replace(day=1))
         self.end = date_edit(t)
         go = QPushButton("Run")
         go.clicked.connect(self.refresh)
         self.group.currentIndexChanged.connect(lambda _i: self.refresh())
-        for w in (QLabel("Invoiced from"), self.start, QLabel("to"), self.end, self.group, go):
+        widgets = [QLabel("Invoiced from"), self.start, QLabel("to"), self.end, self.group]
+        if not self.ctx.can(Perm.VIEW_ALL_SALES):
+            mine = QLabel("Your own sales only")
+            mine.setObjectName("Hint")
+            widgets.append(mine)
+        for w in widgets + [go]:
             self.bar.addWidget(w)
         self.finish_bar()
 
@@ -173,9 +181,13 @@ class ReportsPage(Page):
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
         self.tabs = QTabWidget()
-        self._tabs = [StockSummaryTab(self), ExpiryTab(self)]
+        self._tabs = []
+        if ctx.can(Perm.VIEW_STOCK_REPORTS):
+            self._tabs += [StockSummaryTab(self), ExpiryTab(self)]
         if ctx.can(Perm.VIEW_FINANCIAL_REPORTS):
-            self._tabs += [ReceivablesTab(self), SalesTab(self)]
+            self._tabs.append(ReceivablesTab(self))
+        if ctx.can(Perm.VIEW_SALES_PERFORMANCE):
+            self._tabs.append(SalesTab(self))
         for t in self._tabs:
             self.tabs.addTab(t, t.name)
         self.tabs.currentChanged.connect(lambda _i: self.refresh())

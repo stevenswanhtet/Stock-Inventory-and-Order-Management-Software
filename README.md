@@ -1,17 +1,23 @@
 # Eucalyptus Co.Ltd: Stock Inventory & Order Management
 
-A Windows desktop application for a pharmaceutical distributor. Every user works on one shared, live PostgreSQL database. Each user has a role, and the role decides which screens and actions they can use.
+A desktop application (Windows, with a Mac build) for a pharmaceutical distributor. Every user works on one shared, live PostgreSQL database. Each user has a role, and the role decides which screens and actions they can use.
 
 * **Batch and expiry tracking.** Stock is held per product, batch and warehouse. Orders take the batch that expires first (first-expiry-first-out). Expired stock is never sold.
-* **Several warehouses** (set up for three in North Dagon), with transfers between them. One is marked as the **official** (registered) warehouse: it is listed first and is the default for new orders and purchase orders. There is always exactly one official warehouse, and it cannot be made inactive.
+* **Several warehouses**, with transfers between them. Set up for North Dagon Main (the **official**, registered warehouse), North Dagon Minor 1 and 2, Pathein and Mandalay. The official warehouse is listed first and is the default for new orders and purchase orders. There is always exactly one, and it cannot be made inactive.
+* **Departments:** every order and invoice belongs to a department (**Ri and Co** or **Eucalyptus**) for reporting. Invoices are always issued by **EOS Distribution**; the department is not printed.
+* **Sales by salesperson:** every sale is credited to a salesperson. Sales staff see only their own figures; Managers and Admins see everyone's.
 * **Purchasing:** suppliers, purchase orders, approval, and goods receiving that records the batch number and expiry date.
 * **Customer orders:** Draft → Approved (stock reserved) → Picked → Dispatched → Invoiced.
+* **New invoice form:** fill in customer, products and quantities, and the invoice is issued in one step. Stock is deducted first-expiry-first-out; if there is not enough stock, nothing is saved.
 * **Invoice PDFs** with your logo, batch and expiry on every line, commercial tax, the amount in words, bank details and signature blocks.
 * **Payment tracking:** Unpaid, Partly Paid, Paid or Overdue, plus an aged-receivables report.
-* **Dashboard, reports and CSV export:** stock summary, low stock, expiry, receivables, sales.
+* **Meeting dashboard:** sales trend by department, sales by salesperson, top products and customers, money owed by age, and stock by warehouse. Filter by period, department and salesperson. **Presentation mode** shows it full screen for a meeting (Esc to exit); **Export PDF** makes a landscape handout. Every chart has a **Table** button with the exact figures.
+* **Reports and CSV export:** stock summary, low stock, expiry, receivables, and sales by product, customer, salesperson or department.
 * **Audit log.** Every change is recorded with who made it and when. The stock ledger and audit log are append-only at database level.
 
 ![Dashboard](docs/screenshots/dashboard.png)
+
+![New invoice](docs/screenshots/new-invoice.png)
 
 A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 
@@ -24,7 +30,7 @@ A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 | Products & prices (edit) | ✔ | ✔ | view | view, no prices |
 | Customers | ✔ | ✔ | ✔ | |
 | Suppliers | ✔ | ✔ | | view |
-| Warehouses | ✔ | ✔ | | |
+| Warehouses, departments | ✔ | ✔ | | |
 | Stock: view | ✔ | ✔ | ✔ | ✔ |
 | Stock: adjust / transfer | ✔ | ✔ | | ✔ |
 | Purchase orders: create / approve | ✔ | ✔ | | |
@@ -33,6 +39,8 @@ A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 | Customer orders: approve | ✔ | ✔ | | |
 | Pick & dispatch | ✔ | ✔ | | ✔ |
 | Invoices & payments | ✔ | ✔ | ✔ | |
+| New invoice form (deducts stock) | ✔ | ✔ | ✔ | |
+| Sales figures | all | all | own only | |
 | Stock reports | ✔ | ✔ | ✔ | ✔ |
 | Financial reports, cost & stock value | ✔ | ✔ | | |
 
@@ -56,35 +64,32 @@ With no server configured, the app uses a local SQLite file, so you can try it o
 |---|---|---|
 | admin | Admin12345 | Admin |
 | manager | Demo12345 | Manager |
-| sales | Demo12345 | Sales |
+| sales, sales2, sales3 | Demo12345 | Sales |
 | warehouse | Demo12345 | Warehouse |
 
 ## Going live (shared database)
 
-1. **Database server.** On a cloud VM (AWS, DigitalOcean, Azure, etc.) or an office server with Docker:
-   ```bash
-   cd deploy
-   cp .env.example .env        # set a strong OWNER_PASSWORD
-   docker compose up -d        # PostgreSQL 16 + nightly backups into deploy/backups/
-   ```
-   Firewall: allow port 5432 **only** from the office IP address(es) or your VPN.
-2. **Create the tables and the first Admin.** From any PC with the source code:
-   ```bash
-   python -m ecl_inventory init-db --database-url "postgresql+psycopg://ecl_owner:<OWNER_PASSWORD>@<server>:5432/ecl_inventory" --admin-user admin
-   ```
-3. **Create the restricted login for the app.** It cannot change the schema, and it cannot edit or delete the audit trail or stock ledger:
-   ```bash
-   psql "postgresql://ecl_owner@<server>:5432/ecl_inventory" -v app_password="'<APP_PASSWORD>'" -f deploy/app_role.sql
-   ```
-4. **Install the app on each PC** (see below). On the sign-in screen, click **Database connection settings…** and enter the server address, database `ecl_inventory`, user `ecl_app` and the app password. Click **Test connection**, then **Save**. The setting is stored in `%APPDATA%\EucalyptusInventory\config.ini`.
-5. Sign in as **admin**. On **Warehouses**, create the three North Dagon warehouses and tick **Official warehouse** on the registered one. Fill in **Company Settings** (address, tax ID, bank details and so on; placeholders are in square brackets). Then create the warehouses, users, products, customers and suppliers.
+Step-by-step instructions for a managed cloud database (DigitalOcean or AWS, Singapore region) are in **[docs/LIVE_DATABASE_SETUP.md](docs/LIVE_DATABASE_SETUP.md)**. In short:
 
-Alternatively, deployment can set the connection with the `ECL_DATABASE_URL` environment variable.
+1. Create a managed PostgreSQL database named `ecl_inventory` and allow only the offices' IP addresses.
+2. On the administrator's PC run `EucalyptusInventoryAdmin.exe setup-live --owner-url "<owner connection>"`. This creates the tables, the first Admin, the departments and warehouses, and a restricted `ecl_app` login for staff PCs.
+3. On each PC, click **Database connection settings…** on the sign-in screen and enter the server, database `ecl_inventory`, user `ecl_app`, its password and SSL mode `require`.
 
-## Building the Windows installer
+After installing a new version, run `EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"` once.
 
-* **Automatically:** every push runs `.github/workflows/build-windows.yml`. It runs the tests on SQLite and PostgreSQL, then builds `EucalyptusInventory-Setup-1.0.0.exe`. Download it from the workflow run's **Artifacts** on GitHub.
+To run your own server instead, `deploy/docker-compose.yml` starts PostgreSQL 16 with nightly backups; then run `setup-live` against it. Deployment can also set the connection with the `ECL_DATABASE_URL` environment variable.
+
+## Building the apps
+
+* **Automatically:** every push runs `.github/workflows/build-windows.yml`. It runs the tests on SQLite and PostgreSQL, then builds the Windows installer (`EucalyptusInventory-Setup`), the portable Windows folder (`EucalyptusInventory-portable`) and the Mac app (`EucalyptusInventory-mac`). Download them from the workflow run's **Artifacts** on GitHub.
 * **By hand on a Windows PC:** run `packaging\build_windows.bat`. The installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+* **By hand on a Mac:** `pip install -r requirements-dev.txt && pyinstaller packaging/ecl_inventory.spec --noconfirm` produces `dist/EucalyptusInventory.app`.
+
+### Mac version
+
+The same program runs on macOS. Mac and Windows users share the same live database and see the same data at the same time. The Mac build is for Apple Silicon Macs (M1 or newer, macOS 12 or later).
+
+The build is not yet signed with an Apple Developer ID, so the first time you open it macOS says it "cannot verify the developer". Right-click (or Control-click) the app, choose **Open**, then **Open** again; after that it opens normally. To remove this step for staff, the company can join the Apple Developer Program (US$99 a year) and the build can then be signed and notarised.
 
 ## Day-to-day workflow
 
@@ -93,6 +98,8 @@ Alternatively, deployment can set the connection with the `ECL_DATABASE_URL` env
 3. **Approve:** a Manager clicks **Approve & reserve stock**. The batches that expire first are reserved. Batches that are expired, or inside the "minimum shelf life" setting, are skipped.
 4. **Pick and dispatch:** Warehouse staff open **View / pick list** to see which batches to pick, then click **Mark picked** and **Dispatch**. Dispatch deducts the stock.
 5. **Invoice:** Sales or a Manager clicks **Create invoice**, then opens or saves the PDF. Payments are recorded on the **Invoices** page.
+
+For a counter sale or phone order that does not need the approval and picking steps, use **Invoices → New invoice…**: choose the department, customer, warehouse and products, and the invoice is issued straight away with stock deducted.
 
 The lists refresh every 60 seconds, after every change, and when you press F5. Each user therefore sees other users' changes. Two people approving orders for the same stock at the same moment cannot oversell it; the test suite checks this against PostgreSQL.
 
@@ -112,8 +119,9 @@ ecl_inventory/
   invoice_pdf.py     invoice layout
   ui/                PySide6 desktop interface
   seed.py            first-run setup and demo data
+  live.py            setup-live / upgrade-db for the cloud database
 deploy/              docker-compose for PostgreSQL + backups, restricted app role
-packaging/           PyInstaller spec, Inno Setup installer, Windows build script
+packaging/           PyInstaller spec (Windows + Mac), Inno Setup installer, Windows build script
 tests/
 ```
 

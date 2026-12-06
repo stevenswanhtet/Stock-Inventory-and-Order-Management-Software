@@ -3,37 +3,84 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QPushButton, QVBoxLayout)
 
 from ... import db
 from ...models import SalesOrder
 from ...security import Perm
 from ...services import catalog, inventory, invoicing, sales
 from ...services.sales import SOStatus, line_amounts
-from ..widgets import (Column, DataTable, Page, SearchCombo, confirm, fmt_date, fmt_rate,
-                       primary_button, run_service)
+from ..widgets import (Column, DataTable, Page, SearchCombo, confirm, date_edit, date_value,
+                       fmt_date, fmt_rate, primary_button, run_service)
 from .lines import LineSpec, LinesEditor
 from .purchasing import _products
 
 
+def sales_filters(page: Page, bar_widgets: list) -> tuple[QComboBox, QCheckBox]:
+    """Department filter + 'Mine only' toggle shared by the orders and invoices lists."""
+    dept = QComboBox()
+    dept.addItem("All departments", None)
+    mine = QCheckBox("My sales only")
+    mine.setToolTip("Only orders and invoices credited to you")
+    # Sales staff start on their own work; managers start on everything.
+    sells = page.ctx.can(Perm.CREATE_SALES_ORDERS)
+    mine.setChecked(sells and not page.ctx.can(Perm.VIEW_ALL_SALES))
+    mine.setVisible(sells)
+    depts = run_service(page, lambda s: [(d.name, d.id) for d in sales.list_departments(s)]) or []
+    for name, did in depts:
+        dept.addItem(name, did)
+    dept.currentIndexChanged.connect(lambda _i: page.refresh())
+    mine.toggled.connect(lambda _c: page.refresh())
+    bar_widgets += [dept, mine]
+    return dept, mine
+
+
 class SalesOrderDialog(QDialog):
-    def __init__(self, page: "SalesOrdersPage", order_id: int | None):
+    """Customer order form. With ``quick=True`` it becomes the 'New invoice' form: the
+    same fields plus invoice date and bill-to, and saving issues the invoice at once."""
+
+    def __init__(self, page: Page, order_id: int | None, quick: bool = False):
         super().__init__(page)
-        self.ctx, self.order_id = page.ctx, order_id
-        self.setWindowTitle("Edit customer order" if order_id else "New customer order")
-        self.resize(1050, 620)
+        self.ctx, self.order_id, self.quick = page.ctx, order_id, quick
+        self.invoice: tuple[int, str] | None = None
+        self.setWindowTitle("New invoice" if quick else
+                            "Edit customer order" if order_id else "New customer order")
+        self.resize(1080, 700 if quick else 640)
         data = run_service(self, self._load)
         if data is None:
             return
-        customers, warehouses, self.products, order = data
-        self.customer_addr = {cid: addr for _t, cid, addr in customers}
+        customers, warehouses, self.products, order, depts, people = data
+        self.customer_info = {cid: info for _t, cid, info in customers}
         lay = QVBoxLayout(self)
+        if quick:
+            intro = QLabel(f"Billed from <b>{self.ctx.company_name}</b>. Stock is taken from the chosen "
+                           "warehouse first-expiry-first-out and deducted when you issue the invoice.")
+            intro.setObjectName("Hint")
+            intro.setWordWrap(True)
+            lay.addWidget(intro)
         form = QFormLayout()
         self.customer = SearchCombo([(t, cid) for t, cid, _a in customers], "Type to search customers...")
         self.warehouse = QComboBox()
         for text, wid in warehouses:
             self.warehouse.addItem(text, wid)
+        self.department = QComboBox()
+        if len(depts) != 1:
+            self.department.addItem("Choose department...", None)
+        for name, did in depts:
+            self.department.addItem(name, did)
+        self.salesperson = QComboBox()
+        if self.ctx.can(Perm.VIEW_ALL_SALES):
+            for name, uid in people:
+                self.salesperson.addItem(name, uid)
+            if self.salesperson.findData(self.ctx.user.id) < 0:
+                self.salesperson.insertItem(0, self.ctx.user.full_name, self.ctx.user.id)
+        else:
+            self.salesperson.addItem(self.ctx.user.full_name, self.ctx.user.id)
+            self.salesperson.setEnabled(False)
+            self.salesperson.setToolTip("Sales are always recorded under your own name")
+        self.salesperson.setCurrentIndex(max(0, self.salesperson.findData(self.ctx.user.id)))
         self.ref = QLineEdit(order["customer_ref"] if order else "")
         self.ref.setPlaceholderText("Customer's own PO / reference number")
         self.address = QPlainTextEdit(order["delivery_address"] if order else "")
@@ -41,8 +88,22 @@ class SalesOrderDialog(QDialog):
         self.address.setPlaceholderText("Leave blank to use the customer's delivery address")
         self.notes = QPlainTextEdit(order["notes"] if order else "")
         self.notes.setFixedHeight(50)
+        form.addRow("Department *", self.department)
         form.addRow("Customer *", self.customer)
+        if quick:
+            self.bill_name = QLineEdit()
+            self.bill_name.setPlaceholderText("Name printed on the invoice")
+            self.bill_addr = QPlainTextEdit()
+            self.bill_addr.setFixedHeight(50)
+            self.issue_date = date_edit()
+            self.issue_date.setMaximumDate(self.issue_date.date())
+            form.addRow("Bill to name", self.bill_name)
+            form.addRow("Bill to address", self.bill_addr)
+            self.customer.currentIndexChanged.connect(lambda _i: self._fill_bill_to())
         form.addRow("Ship from warehouse *", self.warehouse)
+        form.addRow("Salesperson", self.salesperson)
+        if quick:
+            form.addRow("Invoice date", self.issue_date)
         form.addRow("Customer reference", self.ref)
         form.addRow("Delivery address", self.address)
         form.addRow("Notes", self.notes)
@@ -60,7 +121,8 @@ class SalesOrderDialog(QDialog):
         self.lines.changed.connect(self._total)
         self.lines.changed.connect(self._flag_shortfall)
         lay.addWidget(self.lines, 1)
-        hint = QLabel("Stock is reserved batch-by-batch (first expiry, first out) when a manager "
+        hint = QLabel("'Available' excludes expired and already-reserved stock." if quick else
+                      "Stock is reserved batch-by-batch (first expiry, first out) when a manager "
                       "approves the order. 'Available' excludes expired and already-reserved stock.")
         hint.setObjectName("Hint")
         lay.addWidget(hint)
@@ -68,6 +130,14 @@ class SalesOrderDialog(QDialog):
         if order:
             self.customer.set_value(order["customer_id"])
             self.warehouse.setCurrentIndex(self.warehouse.findData(order["warehouse_id"]))
+            if order["department_id"] is not None:
+                self.department.setCurrentIndex(max(0, self.department.findData(order["department_id"])))
+            i = self.salesperson.findData(order["salesperson_id"])
+            if i < 0 and order["salesperson_id"] is not None:
+                self.salesperson.addItem(order["salesperson_name"], order["salesperson_id"])
+                i = self.salesperson.count() - 1
+            if i >= 0:
+                self.salesperson.setCurrentIndex(i)
             for pid, qty, price, disc in order["lines"]:
                 r = self.lines.add_row({"Product": pid, "Quantity": qty, "Unit price": price,
                                         "Disc %": disc})
@@ -78,15 +148,17 @@ class SalesOrderDialog(QDialog):
         self.lines.recalc_all()
 
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Save).setText("Save as draft")
+        bb.button(QDialogButtonBox.Save).setText("Issue invoice" if quick else "Save as draft")
         bb.button(QDialogButtonBox.Save).setObjectName("Primary")
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
 
     def _load(self, s):
-        custs = [(f"{c.code} - {c.name}", c.id, c.delivery_address or c.billing_address)
+        custs = [(f"{c.code} - {c.name}", c.id, (c.name, c.billing_address))
                  for c in catalog.list_customers(s, self.ctx.user)]
+        depts = [(d.name, d.id) for d in sales.list_departments(s)]
+        people = [(u.full_name, u.id) for u in sales.list_salespeople(s)]
         whs = [(w.label, w.id) for w in catalog.list_warehouses(s)]
         prods = _products(s, self.ctx.user)
         order = None
@@ -94,9 +166,17 @@ class SalesOrderDialog(QDialog):
             o = s.get(SalesOrder, self.order_id)
             order = {"customer_id": o.customer_id, "warehouse_id": o.warehouse_id,
                      "customer_ref": o.customer_ref, "delivery_address": o.delivery_address,
-                     "notes": o.notes,
+                     "notes": o.notes, "department_id": o.department_id,
+                     "salesperson_id": o.salesperson_id,
+                     "salesperson_name": o.salesperson.full_name if o.salesperson else "",
                      "lines": [(l.product_id, l.quantity, l.unit_price, l.discount_pct) for l in o.lines]}
-        return custs, whs, prods, order
+        return custs, whs, prods, order, depts, people
+
+    def _fill_bill_to(self):
+        info = self.customer_info.get(self.customer.value())
+        if info:
+            self.bill_name.setText(info[0])
+            self.bill_addr.setPlainText(info[1] or "")
 
     def _available(self, pid: int) -> int:
         wid = self.warehouse.currentData()
@@ -163,17 +243,33 @@ class SalesOrderDialog(QDialog):
             item.setToolTip("Not enough sellable stock in this warehouse" if short else "")
 
     def _save(self):
-        if self.customer.value() is None or self.warehouse.currentData() is None:
-            QMessageBox.warning(self, "Missing information", "Choose a customer and a warehouse.")
+        if (self.customer.value() is None or self.warehouse.currentData() is None
+                or self.department.currentData() is None):
+            QMessageBox.warning(self, "Missing information",
+                                "Choose a department, a customer and a warehouse.")
             return
         lines = [sales.SOLineInput(v["Product"], v["Quantity"], v["Disc %"],
                                    v["Unit price"] if self.can_price else None)
                  for v in self.lines.all_values() if v["Product"] is not None]
+        common = dict(customer_id=self.customer.value(), warehouse_id=self.warehouse.currentData(),
+                      lines=lines, customer_ref=self.ref.text(),
+                      delivery_address=self.address.toPlainText(),
+                      department_id=self.department.currentData(),
+                      salesperson_id=self.salesperson.currentData())
+        if self.quick:
+            if not confirm(self, "Issue invoice", "Issue this invoice now? Stock will be deducted "
+                           "from the warehouse and the invoice number assigned."):
+                return
+            res = run_service(self, lambda s: (lambda i: (i.id, i.number))(invoicing.quick_invoice(
+                s, self.ctx.user, issue_date=date_value(self.issue_date),
+                notes=self.notes.toPlainText(), bill_to_name=self.bill_name.text(),
+                bill_to_address=self.bill_addr.toPlainText(), **common)))
+            if res:
+                self.invoice = res
+                self.accept()
+            return
         res = run_service(self, lambda s: sales.save_order(
-            s, self.ctx.user, customer_id=self.customer.value(),
-            warehouse_id=self.warehouse.currentData(), lines=lines, customer_ref=self.ref.text(),
-            delivery_address=self.address.toPlainText(), notes=self.notes.toPlainText(),
-            order_id=self.order_id).number)
+            s, self.ctx.user, notes=self.notes.toPlainText(), order_id=self.order_id, **common).number)
         if res:
             self.accept()
 
@@ -214,12 +310,15 @@ class SalesOrdersPage(Page):
         self.cancel_btn.clicked.connect(lambda: self._action(
             sales.cancel_order, "Cancel this order? Any reserved stock will be released."))
         self.view_btn.clicked.connect(lambda: self._view(self.table.selected_id()))
-        self.toolbar(self.search, self.status)
+        filters = [self.search, self.status]
+        self.dept_filter, self.mine = sales_filters(self, filters)
+        self.toolbar(*filters)
         self.toolbar(self.new_btn, self.edit_btn, self.approve_btn, self.pick_btn, self.dispatch_btn,
                      self.invoice_btn, self.view_btn, self.cancel_btn, stretch_at=7)
         self.show_money = ctx.can(Perm.VIEW_PRICES)
         cols = [Column("Order No."), Column("Date"), Column("Customer", stretch=True),
-                Column("Reference"), Column("From"), Column("Lines", True)]
+                Column("Reference"), Column("Dept"), Column("Salesperson"), Column("From"),
+                Column("Lines", True)]
         if self.show_money:
             cols.append(Column(f"Total ({ctx.currency})", True))
         cols += [Column("Created by"), Column("Status")]
@@ -234,8 +333,13 @@ class SalesOrdersPage(Page):
         def load(s):
             out = []
             dec = self.ctx.decimals
-            for o in sales.list_orders(s, self.ctx.user, self.status.currentData(), self.search.text()):
-                cells = [o.number, o.order_date, o.customer.name, o.customer_ref, o.warehouse.code,
+            for o in sales.list_orders(
+                    s, self.ctx.user, self.status.currentData(), self.search.text(),
+                    department_id=self.dept_filter.currentData(),
+                    salesperson_id=self.ctx.user.id if self.mine.isChecked() else None):
+                cells = [o.number, o.order_date, o.customer.name, o.customer_ref,
+                         o.department.code if o.department else "",
+                         o.salesperson.full_name if o.salesperson else "", o.warehouse.code,
                          len(o.lines)]
                 if self.show_money:
                     t = sales.order_totals(o, dec).total
@@ -302,6 +406,8 @@ class SalesOrdersPage(Page):
             head = (f"<h3>{o.number} <span style='color:#5F6B66'>({o.status.title()})</span></h3>"
                     f"<b>Customer:</b> {o.customer.name} &nbsp; <b>Ref:</b> {o.customer_ref or '-'}<br>"
                     f"<b>Ship from:</b> {o.warehouse.name}<br>"
+                    f"<b>Department:</b> {o.department.name if o.department else '-'} &nbsp; "
+                    f"<b>Salesperson:</b> {who(o.salesperson)}<br>"
                     f"<b>Deliver to:</b> {' '.join(o.delivery_address.split()) or '-'}<br>"
                     f"<b>Created:</b> {fmt_date(o.created_at)} by {who(o.created_by)} &nbsp; "
                     f"<b>Approved:</b> {fmt_date(o.approved_at) or '-'} {who(o.approved_by) if o.approved_by else ''}<br>"
@@ -347,7 +453,6 @@ class SalesOrdersPage(Page):
         export.clicked.connect(lambda: t.export_csv(dlg, "pick_list.csv"))
         close = primary_button("Close")
         close.clicked.connect(dlg.accept)
-        from PySide6.QtWidgets import QHBoxLayout
         bar = QHBoxLayout()
         bar.addWidget(export)
         bar.addStretch(1)

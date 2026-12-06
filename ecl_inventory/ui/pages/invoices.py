@@ -15,7 +15,9 @@ from ...models import Invoice
 from ...security import Perm
 from ...services import invoicing
 from ...services.common import get_settings, today
-from ..widgets import Column, DataTable, Page, date_edit, date_value, primary_button, run_service
+from ..widgets import (Column, DataTable, Page, confirm, date_edit, date_value, primary_button,
+                       run_service)
+from .sales import SalesOrderDialog, sales_filters
 
 
 def _render(s, invoice_id: int, copy_label: str = "") -> tuple[str, bytes]:
@@ -103,7 +105,12 @@ class InvoicesPage(Page):
         for st in invoicing.INVOICE_STATUSES:
             self.status.addItem(st.title(), st)
         self.status.currentIndexChanged.connect(lambda _i: self.refresh())
-        self.open_btn = primary_button("Open PDF")
+        self.new_btn = primary_button("New invoice...")
+        self.new_btn.setToolTip("Fill in an invoice directly: stock is deducted and the invoice "
+                                "issued in one step")
+        self.new_btn.setVisible(ctx.can(Perm.QUICK_INVOICE) and ctx.can(Perm.CREATE_SALES_ORDERS))
+        self.new_btn.clicked.connect(self._new)
+        self.open_btn = QPushButton("Open PDF")
         self.save_btn = QPushButton("Save PDF...")
         self.pay_btn = QPushButton("Record payment...")
         self.hist_btn = QPushButton("Payments")
@@ -114,12 +121,15 @@ class InvoicesPage(Page):
         self.pay_btn.clicked.connect(lambda: self._with_id(self._pay))
         self.hist_btn.clicked.connect(lambda: self._with_id(self._payments))
         self.export_btn.clicked.connect(lambda: self.table.export_csv(self, "invoices.csv"))
-        self.toolbar(self.search, self.status)
-        self.toolbar(self.open_btn, self.save_btn, self.pay_btn, self.hist_btn, self.export_btn,
-                     stretch_at=4)
+        filters = [self.search, self.status]
+        self.dept_filter, self.mine = sales_filters(self, filters)
+        self.toolbar(*filters)
+        self.toolbar(self.new_btn, self.open_btn, self.save_btn, self.pay_btn, self.hist_btn,
+                     self.export_btn, stretch_at=5)
         cur = ctx.currency
         self.table = DataTable([Column("Invoice No."), Column("Date"), Column("Customer", stretch=True),
-                                Column("Order"), Column("Customer ref"), Column(f"Total ({cur})", True),
+                                Column("Dept"), Column("Salesperson"), Column("Order"),
+                                Column("Customer ref"), Column(f"Total ({cur})", True),
                                 Column(f"Paid ({cur})", True), Column(f"Balance ({cur})", True),
                                 Column("Due"), Column("Status")])
         self.table.activated_id.connect(lambda i: open_invoice_pdf(self, ctx, i) if i else None)
@@ -139,9 +149,15 @@ class InvoicesPage(Page):
         def load(s):
             t = today()
             out = []
-            for inv in invoicing.list_invoices(s, self.ctx.user, self.status.currentData(), self.search.text()):
+            for inv in invoicing.list_invoices(
+                    s, self.ctx.user, self.status.currentData(), self.search.text(),
+                    department_id=self.dept_filter.currentData(),
+                    salesperson_id=self.ctx.user.id if self.mine.isChecked() else None):
                 st = inv.status_on(t)
-                out.append((inv.id, [inv.number, inv.issue_date, inv.bill_to_name, inv.order.number,
+                out.append((inv.id, [inv.number, inv.issue_date, inv.bill_to_name,
+                                     inv.department.code if inv.department else "",
+                                     inv.salesperson.full_name if inv.salesperson else "",
+                                     inv.order.number,
                                      inv.customer_ref, (self.ctx.money(inv.total), inv.total),
                                      (self.ctx.money(inv.amount_paid), inv.amount_paid),
                                      (self.ctx.money(inv.balance), inv.balance), inv.due_date, st],
@@ -151,12 +167,22 @@ class InvoicesPage(Page):
         if rows is None:
             return
         self._status = {r[0]: r[2] for r in rows}
-        self.table.set_rows([(r[0], r[1]) for r in rows], status_col=9)
+        self.table.set_rows([(r[0], r[1]) for r in rows], status_col=11)
         outstanding = sum((r[3] for r in rows), 0)
         overdue = sum((r[3] for r in rows if r[2] == "OVERDUE"), 0)
         self.summary.setText(f"{len(rows)} invoices shown  |  outstanding {self.ctx.money(outstanding)} "
                              f"{self.ctx.currency}  |  overdue {self.ctx.money(overdue)} {self.ctx.currency}")
         self._update_buttons()
+
+    def _new(self):
+        dlg = SalesOrderDialog(self, None, quick=True)
+        if dlg.layout() is None or not dlg.exec() or not dlg.invoice:
+            return
+        self.ctx.data_changed()
+        inv_id, number = dlg.invoice
+        self.table.select_id(inv_id)
+        if confirm(self, "Invoice issued", f"Invoice {number} has been issued. Open the PDF now?"):
+            open_invoice_pdf(self, self.ctx, inv_id)
 
     def _update_buttons(self):
         st = self._status.get(self.table.selected_id())

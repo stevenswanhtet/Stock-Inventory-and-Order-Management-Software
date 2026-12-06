@@ -1,4 +1,5 @@
 -- Creates the restricted login the desktop app uses, AFTER `init-db` has created the tables.
+-- (`setup-live` does all of this for you; this file is for doing it by hand.)
 -- Run as the database owner:
 --   psql "postgresql://ecl_owner@<host>/ecl_inventory" -v app_password="'<strong password>'" -f app_role.sql
 --
@@ -13,9 +14,12 @@ BEGIN
 END $$;
 ALTER ROLE ecl_app PASSWORD :app_password;
 
-GRANT CONNECT ON DATABASE ecl_inventory TO ecl_app;
+DO $$
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO ecl_app', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO ecl_app;
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM ecl_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ecl_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ecl_app;
 

@@ -17,7 +17,7 @@ from ..config import APP_VERSION, get_database_url, resource_path
 from .login import ChangePasswordDialog, LoginDialog, describe_url
 from .pages.dashboard import DashboardPage
 from .style import QSS
-from .widgets import AppContext, training_banner
+from .widgets import AppContext, guide_button, training_banner
 
 REFRESH_MS = 5 * 60 * 1000          # meeting screens: fresh figures every 5 minutes
 
@@ -56,7 +56,7 @@ class DashboardWindow(QMainWindow):
         pw.clicked.connect(self._password)
         out = QPushButton("Sign out")
         out.clicked.connect(self._logout)
-        for b in (refresh, pw, out):
+        for b in (guide_button(), refresh, pw, out):
             tl.addWidget(b)
         lay.addWidget(self.top)
         self.banner = training_banner() if ctx.training else None

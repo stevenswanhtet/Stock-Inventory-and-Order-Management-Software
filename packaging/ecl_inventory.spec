@@ -12,7 +12,8 @@ icon = str(ROOT / "packaging" / "icon.icns") if MAC else str(ROOT / "ecl_invento
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT)],
-    datas=[(str(ROOT / "ecl_inventory" / "assets"), "ecl_inventory/assets")],
+    datas=[(str(ROOT / "ecl_inventory" / "assets"), "ecl_inventory/assets"),
+           (str(ROOT / "docs" / "User-Guide.pdf"), "ecl_inventory/docs")],
     hiddenimports=[
         "sqlalchemy.dialects.postgresql.psycopg",
         "sqlalchemy.dialects.sqlite",

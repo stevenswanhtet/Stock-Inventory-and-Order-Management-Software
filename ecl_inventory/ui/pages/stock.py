@@ -23,6 +23,11 @@ class StockPage(Page):
                            ("Expiring in 90 days", 90), ("Expiring in 180 days", 180)]:
             self.expiry.addItem(text, days)
         self.expiry.currentIndexChanged.connect(lambda _i: self.refresh())
+        self.opening_btn = primary_button("Opening stock...")
+        self.opening_btn.setToolTip("Enter stock that is already on the shelves (first-time setup "
+                                    "or a newly added warehouse)")
+        self.opening_btn.setVisible(ctx.can(Perm.RECEIVE_GOODS) and ctx.can(Perm.ADJUST_STOCK))
+        self.opening_btn.clicked.connect(self.opening)
         self.adjust_btn = QPushButton("Adjust...")
         self.transfer_btn = QPushButton("Transfer...")
         self.history_btn = QPushButton("Movement history")
@@ -34,7 +39,8 @@ class StockPage(Page):
         self.history_btn.clicked.connect(self.history)
         self.export_btn.clicked.connect(lambda: self.table.export_csv(self, "stock.csv"))
         self.toolbar(self.search, self.warehouse, self.expiry)
-        self.toolbar(self.adjust_btn, self.transfer_btn, self.history_btn, self.export_btn, stretch_at=3)
+        self.toolbar(self.opening_btn, self.adjust_btn, self.transfer_btn, self.history_btn,
+                     self.export_btn, stretch_at=4)
         legend = QLabel("Rows in <span style='background:#FDE2E1'>&nbsp;red&nbsp;</span> are expired; "
                         "<span style='background:#FFF4D6'>&nbsp;amber&nbsp;</span> expire within the "
                         "warning period. Stock is allocated to orders first-expiry-first-out.")
@@ -135,6 +141,89 @@ class StockPage(Page):
                 dlg.accept()
         bb.accepted.connect(ok)
         if dlg.exec():
+            self.ctx.data_changed()
+
+    def opening(self):
+        from decimal import Decimal
+
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        from ..widgets import SearchCombo, date_edit, date_value
+        data = run_service(self, lambda s: (
+            [(f"{p.sku} - {p.display_name}", p.id) for p in catalog.list_products(s, self.ctx.user)],
+            [(w.label, w.id) for w in catalog.list_warehouses(s)]))
+        if data is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Opening stock")
+        dlg.setMinimumWidth(600)
+        form = QFormLayout(dlg)
+        intro = QLabel("Enter one line per batch: count the boxes on the shelf and copy the batch "
+                       "number and expiry date from the packaging. Click <b>Save &amp; add another</b> "
+                       "to continue with the next batch.")
+        intro.setWordWrap(True)
+        intro.setObjectName("Hint")
+        form.addRow(intro)
+        product = SearchCombo(data[0], "Type to search products...")
+        wh = QComboBox()
+        for text, wid in data[1]:
+            wh.addItem(text, wid)
+        if self.warehouse.currentData() is not None:
+            wh.setCurrentIndex(max(0, wh.findData(self.warehouse.currentData())))
+        batch = QLineEdit()
+        batch.setPlaceholderText("e.g. PCM2409")
+        expiry = date_edit(None, allow_blank=True)
+        qty = QSpinBox()
+        qty.setRange(1, 10_000_000)
+        qty.setGroupSeparatorShown(True)
+        cost = QDoubleSpinBox()
+        cost.setRange(0, 1e12)
+        cost.setDecimals(self.ctx.decimals)
+        cost.setGroupSeparatorShown(True)
+        cost.setSpecialValueText("Use product's standard cost")
+        note = QLineEdit()
+        form.addRow("Product *", product)
+        form.addRow("Warehouse *", wh)
+        form.addRow("Batch / lot no. *", batch)
+        form.addRow("Expiry date *", expiry)
+        form.addRow("Quantity (selling units) *", qty)
+        if self.ctx.can(Perm.VIEW_COSTS):
+            form.addRow(f"Unit cost ({self.ctx.currency})", cost)
+        form.addRow("Note", note)
+        done = QLabel()
+        done.setObjectName("Hint")
+        form.addRow(done)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
+        more = bb.addButton("Save && add another", QDialogButtonBox.ActionRole)
+        bb.button(QDialogButtonBox.Save).setObjectName("Primary")
+        form.addRow(bb)
+        saved = []
+
+        def save(again: bool):
+            if product.value() is None or wh.currentData() is None:
+                done.setText("<span style='color:#B91C1C'>Choose a product and a warehouse.</span>")
+                return
+            c = Decimal(str(cost.value())) if cost.value() > 0 else None
+            r = run_service(dlg, lambda s: inventory.add_opening_stock(
+                s, self.ctx.user, product_id=product.value(), warehouse_id=wh.currentData(),
+                batch_no=batch.text(), expiry_date=date_value(expiry, allow_blank=True),
+                quantity=qty.value(), unit_cost=c, note=note.text()).id)
+            if r is None:
+                return
+            saved.append(r)
+            if not again:
+                dlg.accept()
+                return
+            done.setText(f"Saved {qty.value():,} x {product.currentText()} batch {batch.text()}. "
+                         f"{len(saved)} line(s) entered.")
+            batch.clear()
+            qty.setValue(1)
+            product.setFocus()
+        bb.button(QDialogButtonBox.Save).clicked.connect(lambda: save(False))
+        more.clicked.connect(lambda: save(True))
+        bb.rejected.connect(dlg.reject)
+        dlg.exec()
+        if saved:
             self.ctx.data_changed()
 
     def transfer(self):

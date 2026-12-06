@@ -69,6 +69,14 @@ def save_database_url(url: str) -> None:
         cfg.write(fh)
 
 
+def user_guide_path() -> Path:
+    """The PDF user guide: bundled with the app, or docs/ when running from source."""
+    bundled = resource_path("docs", "User-Guide.pdf")
+    if bundled.exists():
+        return bundled
+    return Path(__file__).resolve().parent.parent / "docs" / "User-Guide.pdf"
+
+
 def resource_path(*parts: str) -> Path:
     """Path to a bundled resource, working both from source and PyInstaller."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

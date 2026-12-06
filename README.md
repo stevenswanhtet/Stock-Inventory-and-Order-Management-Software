@@ -23,6 +23,8 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 
 A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 
+**User guide:** [`docs/User-Guide.pdf`](docs/User-Guide.pdf) has step-by-step instructions for every screen and a first-time setup checklist (company details, warehouses, users, suppliers, products, customers, opening stock). It is also built into both apps: click **User guide** (or press F1). To rebuild it after changing the app, run `tools/capture_guide_screens.py` and then `tools/make_user_guide.py`.
+
 ## Roles
 
 | | Admin | Manager | Sales | Warehouse |
@@ -99,6 +101,9 @@ The same program runs on macOS. Mac and Windows users share the same live databa
 The build is not yet signed with an Apple Developer ID, so the first time you open it macOS says it "cannot verify the developer". Right-click (or Control-click) the app, choose **Open**, then **Open** again; after that it opens normally. To remove this step for staff, the company can join the Apple Developer Program (US$99 a year) and the build can then be signed and notarised.
 
 ## Day-to-day workflow
+
+Before the first day, enter stock already on the shelves with **Stock → Opening stock…** (one line per batch).
+
 
 1. **Receive stock:** a Manager creates a purchase order and approves it. Warehouse staff open it, click **Receive goods**, and enter the quantity, batch number and expiry date from the packaging. One line can be split across several batches.
 2. **Take an order:** Sales staff create a customer order (saved as a draft) and can see how much stock is available as they type.

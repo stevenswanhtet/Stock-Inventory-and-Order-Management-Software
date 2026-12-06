@@ -109,6 +109,27 @@ def receive_stock(session: Session, user: CurrentUser | None, *, product_id: int
     return level
 
 
+def add_opening_stock(session: Session, user: CurrentUser, *, product_id: int, warehouse_id: int,
+                      batch_no: str, expiry_date: dt.date | None, quantity: int,
+                      unit_cost: Decimal | None = None, note: str = "") -> StockLevel:
+    """Stock already on the shelves when the company starts using the system."""
+    require(user, Perm.RECEIVE_GOODS, Perm.ADJUST_STOCK)
+    if not batch_no.strip():
+        raise ValidationError("Enter the batch / lot number printed on the packaging.")
+    if expiry_date is None:
+        raise ValidationError("Enter the expiry date printed on the packaging.")
+    product = get_or_404(session, Product, product_id)
+    if unit_cost is None or unit_cost <= 0:
+        unit_cost = product.cost_price
+    level = receive_stock(session, user, product_id=product_id, warehouse_id=warehouse_id,
+                          batch_no=batch_no.strip(), expiry_date=expiry_date, quantity=quantity,
+                          unit_cost=unit_cost, reference="Opening stock", note=note.strip(),
+                          movement_type=MovementType.OPENING)
+    audit(session, user, "opening_stock", "stock", level.id,
+          f"{product.sku} batch {batch_no.strip()} @ {level.warehouse.code}: +{quantity}")
+    return level
+
+
 def adjust_stock(session: Session, user: CurrentUser, stock_level_id: int, delta: int, reason: str,
                  note: str = "") -> StockLevel:
     require(user, Perm.ADJUST_STOCK)

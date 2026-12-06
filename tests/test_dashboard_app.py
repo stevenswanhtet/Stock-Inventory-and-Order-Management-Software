@@ -45,3 +45,27 @@ def test_training_data_set(engine):
         assert len(d.stock_by_warehouse) == 5 and d.net_sales > 0
         rep = users.to_current(users.authenticate(s, "rico1", seed.DEMO_PASSWORD))
         assert analytics.meeting_data(s, rep, "last_12").scope_label == "My sales"
+
+
+def test_opening_stock(world):
+    import datetime as dt
+    from decimal import Decimal
+
+    from ecl_inventory.models import StockMovement
+    from ecl_inventory.services import inventory
+    from ecl_inventory.services.common import PermissionDenied, ValidationError
+    w = world
+    exp = dt.date.today() + dt.timedelta(days=365)
+    with db.session_scope() as s:
+        lvl = inventory.add_opening_stock(s, w["warehouse"], product_id=w["pcm"], warehouse_id=w["ygn"],
+                                          batch_no=" B1 ", expiry_date=exp, quantity=40)
+        assert lvl.quantity == 40 and lvl.batch.batch_no == "B1"
+        assert lvl.batch.unit_cost == Decimal("600")            # product's standard cost
+        assert s.query(StockMovement).one().movement_type == "OPENING"
+    for bad in (dict(batch_no="", expiry_date=exp), dict(batch_no="B2", expiry_date=None)):
+        with pytest.raises(ValidationError), db.session_scope() as s:
+            inventory.add_opening_stock(s, w["manager"], product_id=w["pcm"], warehouse_id=w["ygn"],
+                                        quantity=1, **bad)
+    with pytest.raises(PermissionDenied), db.session_scope() as s:
+        inventory.add_opening_stock(s, w["sales"], product_id=w["pcm"], warehouse_id=w["ygn"],
+                                    batch_no="B3", expiry_date=exp, quantity=1)

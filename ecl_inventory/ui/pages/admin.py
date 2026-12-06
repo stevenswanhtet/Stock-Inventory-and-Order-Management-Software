@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, Q
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from ...config import resource_path
 from ...models import AuditLog, User
 from ...security import Perm, Role
 from ...services import users
@@ -159,7 +158,7 @@ class SettingsPage(Page):
         lv.addWidget(self.logo)
         lb = QHBoxLayout()
         up = QPushButton("Upload logo...")
-        reset = QPushButton("Use default")
+        reset = QPushButton("Remove logo")
         up.clicked.connect(self._upload)
         reset.clicked.connect(self._reset_logo)
         lb.addWidget(up)
@@ -199,12 +198,13 @@ class SettingsPage(Page):
         self._show_logo()
 
     def _show_logo(self):
-        pm = QPixmap()
         if self._logo_bytes:
+            pm = QPixmap()
             pm.loadFromData(QByteArray(self._logo_bytes))
+            self.logo.setPixmap(pm.scaledToHeight(140, Qt.SmoothTransformation))
         else:
-            pm.load(str(resource_path("assets", "logo.png")))
-        self.logo.setPixmap(pm.scaledToHeight(140, Qt.SmoothTransformation))
+            self.logo.setPixmap(QPixmap())
+            self.logo.setText("No logo uploaded.\nInvoices show the company name only.")
 
     def _upload(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose logo", "", "Images (*.png *.jpg *.jpeg)")

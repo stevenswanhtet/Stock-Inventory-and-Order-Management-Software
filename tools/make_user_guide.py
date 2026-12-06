@@ -1,0 +1,601 @@
+"""Build docs/User-Guide.pdf from the screenshots made by capture_guide_screens.py.
+
+    QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 python tools/capture_guide_screens.py build/guide
+    python tools/make_user_guide.py build/guide docs/User-Guide.pdf
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import sys
+from pathlib import Path
+
+from PIL import Image as PILImage
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (CondPageBreak, Image, KeepTogether, ListFlowable, ListItem, PageBreak,
+                                Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
+from reportlab.platypus.tableofcontents import TableOfContents
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from ecl_inventory.config import APP_VERSION  # noqa: E402
+
+IMG = Path(sys.argv[1] if len(sys.argv) > 1 else "build/guide")
+OUT = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT / "docs" / "User-Guide.pdf")
+
+GREEN = colors.HexColor("#01713E")
+DARK = colors.HexColor("#0B3D24")
+GREY = colors.HexColor("#5F6B66")
+TIP_BG = colors.HexColor("#EAF5EE")
+WARN_BG = colors.HexColor("#FFF4D6")
+W = A4[0] - 40 * mm                     # text width
+
+base = ParagraphStyle("base", fontName="Helvetica", fontSize=10, leading=14.5, spaceAfter=5)
+S = {
+    "title": ParagraphStyle("title", base, fontName="Helvetica-Bold", fontSize=28, leading=34,
+                            textColor=DARK, alignment=TA_CENTER),
+    "sub": ParagraphStyle("sub", base, fontSize=13, leading=18, textColor=GREY, alignment=TA_CENTER),
+    "part": ParagraphStyle("part", base, fontName="Helvetica-Bold", fontSize=20, leading=26,
+                           textColor=GREEN, spaceBefore=4, spaceAfter=10),
+    "h1": ParagraphStyle("h1", base, fontName="Helvetica-Bold", fontSize=15, leading=20,
+                         textColor=DARK, spaceBefore=12, spaceAfter=6),
+    "h2": ParagraphStyle("h2", base, fontName="Helvetica-Bold", fontSize=11.5, leading=16,
+                         textColor=GREEN, spaceBefore=8, spaceAfter=3),
+    "p": base,
+    "small": ParagraphStyle("small", base, fontSize=8.5, leading=12, textColor=GREY),
+    "cell": ParagraphStyle("cell", base, fontSize=9, leading=12, spaceAfter=0),
+    "cellb": ParagraphStyle("cellb", base, fontName="Helvetica-Bold", fontSize=9, leading=12,
+                            spaceAfter=0, textColor=colors.white),
+    "toc1": ParagraphStyle("toc1", base, fontName="Helvetica-Bold", fontSize=10.5, leading=13,
+                           leftIndent=0, spaceBefore=3, spaceAfter=0, textColor=DARK),
+    "toc2": ParagraphStyle("toc2", base, fontSize=9.5, leading=11.5, leftIndent=14, spaceAfter=0),
+}
+
+
+class Doc(SimpleDocTemplate):
+    def afterFlowable(self, f):  # noqa: N802 - feeds the table of contents
+        if isinstance(f, Paragraph) and getattr(f, "toc_level", None) is not None:
+            key = f"h{id(f)}"
+            self.canv.bookmarkPage(key)
+            self.canv.addOutlineEntry(f.getPlainText(), key, level=f.toc_level)
+            self.notify("TOCEntry", (f.toc_level, f.getPlainText(), self.page, key))
+
+
+story: list = []
+
+
+def part(text):
+    story.append(PageBreak())
+    para = Paragraph(text, S["part"])
+    para.toc_level = 0
+    story.append(para)
+
+
+def h1(text):
+    story.append(CondPageBreak(60 * mm))
+    para = Paragraph(text, S["h1"])
+    para.toc_level = 1
+    story.append(para)
+
+
+def h2(text):
+    story.append(CondPageBreak(30 * mm))
+    story.append(Paragraph(text, S["h2"]))
+
+
+def p(text):
+    story.append(Paragraph(text, S["p"]))
+
+
+def steps(items, bullet=False):
+    story.append(ListFlowable(
+        [ListItem(Paragraph(t, S["p"]), leftIndent=16) for t in items],
+        bulletType="bullet" if bullet else "1", start=None if bullet else 1,
+        bulletFontName="Helvetica-Bold", bulletColor=GREEN, leftIndent=16,
+        bulletFontSize=10 if not bullet else 8))
+
+
+def box(text, warn=False):
+    t = Table([[Paragraph(text, S["cell"])]], colWidths=[W])
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), WARN_BG if warn else TIP_BG),
+        ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#E0A800") if warn else GREEN),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    story.append(Spacer(1, 3))
+    story.append(t)
+    story.append(Spacer(1, 6))
+
+
+def tip(text):
+    box(f"<b>Tip:</b> {text}")
+
+
+def note(text):
+    box(f"<b>Important:</b> {text}", warn=True)
+
+
+def img(name, width_mm=170, caption=None):
+    path = IMG / f"{name}.png"
+    if not path.exists():
+        p(f"<i>[screenshot {name} missing]</i>")
+        return
+    im = PILImage.open(path).convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=82, optimize=True)
+    buf.seek(0)
+    w = min(width_mm * mm, W)
+    h = w * im.height / im.width
+    if h > 150 * mm:
+        h = 150 * mm
+        w = h * im.width / im.height
+    pic = Image(buf, width=w, height=h)
+    pic.hAlign = "CENTER"
+    frame = Table([[pic]], colWidths=[w + 2])
+    frame.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#C9D3CE")),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    parts = [Spacer(1, 4), frame]
+    if caption:
+        parts.append(Paragraph(caption, ParagraphStyle("cap", S["small"], alignment=TA_CENTER)))
+    parts.append(Spacer(1, 8))
+    story.append(KeepTogether(parts))
+
+
+def table(rows, widths, header=True):
+    data = [[Paragraph(str(c), S["cellb"] if header and i == 0 else S["cell"]) for c in r]
+            for i, r in enumerate(rows)]
+    t = Table(data, colWidths=[w * mm for w in widths], repeatRows=1 if header else 0)
+    style = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D3CE")),
+             ("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+    if header:
+        style.append(("BACKGROUND", (0, 0), (-1, 0), GREEN))
+    for i in range(1 + header, len(rows), 2):
+        style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F4F7F5")))
+    t.setStyle(TableStyle(style))
+    story.append(Spacer(1, 3))
+    story.append(t)
+    story.append(Spacer(1, 8))
+
+
+# ============================================================================== content
+story += [Spacer(1, 45 * mm)]
+logo = ROOT / "ecl_inventory" / "assets" / "logo.png"
+if logo.exists():
+    li = Image(str(logo), width=30 * mm, height=30 * mm * 540 / 305)
+    li.hAlign = "CENTER"
+    story += [li, Spacer(1, 10 * mm)]
+story += [Paragraph("Inventory &amp; Orders", S["title"]), Spacer(1, 4),
+          Paragraph("and EOS Dashboard", S["sub"]), Spacer(1, 10 * mm),
+          Paragraph("<b>User Guide</b>", ParagraphStyle("ug", S["sub"], fontSize=18, textColor=DARK)),
+          Spacer(1, 4),
+          Paragraph("Step-by-step instructions for every screen, and first-time setup", S["sub"]),
+          Spacer(1, 40 * mm),
+          Paragraph(f"For EOS Distribution · departments Ri and Co and Eucalyptus<br/>"
+                    f"App version {APP_VERSION} · {dt.date.today():%B %Y}", S["sub"])]
+
+story.append(PageBreak())
+story.append(Paragraph("Contents", S["part"]))
+toc = TableOfContents()
+toc.levelStyles = [S["toc1"], S["toc2"]]
+toc.dotsMinLevel = 1
+story.append(toc)
+
+# ---------------------------------------------------------------------------------- Part 1
+part("Part 1 · Getting started")
+
+h1("1.1 What the system does")
+p("Everyone in the company works in one shared, live database. When a salesperson in Pathein "
+  "issues an invoice, the stock in that warehouse goes down straight away and managers in "
+  "North Dagon see it on their dashboard.")
+table([
+    ["Area", "What it covers"],
+    ["Stock", "Every product is tracked by batch number and expiry date, in five warehouses "
+              "(North Dagon Main, North Dagon Minor 1 and 2, Pathein, Mandalay)."],
+    ["Selling", "Customer orders (approve, pick, dispatch, invoice) or a quick New invoice form. "
+                "Stock is always taken from the batch that expires first."],
+    ["Invoices", "Professional PDF invoices issued by EOS Distribution, with payment tracking."],
+    ["Departments", "Every sale belongs to Ri and Co or Eucalyptus, for reporting."],
+    ["Buying", "Purchase orders to suppliers, and receiving goods into stock."],
+    ["Dashboards", "Charts for meetings, in the main app and in the separate EOS Dashboard app."],
+], [35, 135])
+
+h1("1.2 Who can do what")
+p("Each person has their own login and one <b>role</b>. The role decides which screens they see. "
+  "If a button is missing for you, your role does not allow that action.")
+table([
+    ["Task", "Admin", "Manager", "Sales", "Warehouse"],
+    ["Users, company settings", "Yes", "", "", ""],
+    ["Products, warehouses, departments, suppliers", "Yes", "Yes", "View", "View"],
+    ["Customers", "Yes", "Yes", "Yes", ""],
+    ["Create customer orders and invoices", "Yes", "Yes", "Yes", ""],
+    ["Approve orders and purchase orders", "Yes", "Yes", "", ""],
+    ["Pick, dispatch, receive goods, adjust and move stock", "Yes", "Yes", "", "Yes"],
+    ["Record payments", "Yes", "Yes", "Yes", ""],
+    ["Sales figures", "All", "All", "Own only", ""],
+    ["Costs, margins and stock value", "Yes", "Yes", "", ""],
+    ["EOS Dashboard app", "Yes", "Yes", "", ""],
+], [78, 22, 22, 24, 24])
+
+h1("1.3 Install the app")
+h2("Windows")
+steps(["Run <b>EucalyptusInventory-Setup.exe</b> and click <b>Next</b> until it finishes. "
+       "(Or unzip the portable version and open <b>EucalyptusInventory.exe</b>.)",
+       "The Start menu now has <b>Eucalyptus Inventory</b> (the main app) and, for managers, "
+       "<b>EOS Dashboard</b>.",
+       "If Windows shows \"Windows protected your PC\", click <b>More info</b> → <b>Run anyway</b>."])
+h2("Mac")
+steps(["Unzip <b>EucalyptusInventory-mac.zip</b> and drag both apps into <b>Applications</b>.",
+       "The first time only: right-click (or Control-click) the app, choose <b>Open</b>, then "
+       "<b>Open</b> again. After that it opens normally."])
+
+h1("1.4 Connect to the live database")
+p("Do this once on each computer. Your administrator gives you the server details.")
+steps(["Open the app. On the sign-in screen click <b>Database connection settings…</b>.",
+       "Choose <b>Shared PostgreSQL server (recommended)</b> and fill in <b>Server host</b>, <b>Port</b>, "
+       "<b>Database</b> (<i>ecl_inventory</i>), <b>DB user</b> (<i>ecl_app</i>) and <b>DB password</b>.",
+       "Set <b>SSL mode</b> to <b>require</b>.",
+       "Click <b>Test connection</b>. When it says the connection works, click <b>Save</b>."])
+img("connection", 110)
+note("The database password is not your personal password. Never write it on paper near the "
+     "computer or share it outside the company.")
+
+h1("1.5 Sign in")
+steps(["Type your <b>Username</b> and <b>Password</b> and click <b>Sign in</b>.",
+       "The first time, you are asked to choose a new password (at least 8 characters, letters "
+       "and numbers).",
+       "To change it later, click <b>Change password</b> at the top right.",
+       "When you finish, click <b>Log out</b>, especially on a shared computer."])
+img("signin", 75)
+
+h1("1.6 Finding your way around")
+img("dashboard", 170, "The main window: menu on the left, the chosen screen on the right.")
+steps(["The <b>menu on the left</b> lists the screens your role can use.",
+       "Every list has a <b>search box</b>. Click a column heading to sort by it.",
+       "Double-click a row to open it.",
+       "Lists refresh by themselves every minute. Press <b>F5</b> (or click <b>Refresh</b>) "
+       "to see other people's changes immediately.",
+       "<b>Export CSV</b> saves the list for Excel."], bullet=True)
+tip("An amber strip saying <b>TRAINING DATABASE</b> means you are in the practice copy. Nothing you "
+    "do there affects real records.")
+
+# ---------------------------------------------------------------------------------- Part 2
+part("Part 2 · First-time setup (Administrator)")
+p("Do these steps once, in this order, before staff start using the system. Each step needs "
+  "the one before it: for example, products need suppliers and departments, and opening stock "
+  "needs products and warehouses.")
+table([
+    ["Step", "Screen", "What you need to have ready"],
+    ["1", "Create the database", "From your IT person or cloud provider (see 2.1)."],
+    ["2", "Company Settings", "EOS Distribution address, phone, email, company registration no., "
+                              "taxpayer ID (TIN), bank details, logo file (PNG or JPG)."],
+    ["3", "Warehouses", "Address of each of the five warehouses."],
+    ["4", "Departments", "Already created: Ri and Co, Eucalyptus. Check the names."],
+    ["5", "Users & Roles", "Name, username and role for every staff member."],
+    ["6", "Suppliers", "Name, contact person, phone, email, address."],
+    ["7", "Products", "Code, name, strength, form, pack size, selling price, cost, tax %, "
+                      "reorder level, storage conditions."],
+    ["8", "Customers", "Name, type, contact, phone, billing and delivery address, payment terms, "
+                       "tax ID, credit limit."],
+    ["9", "Opening stock", "A stock count of every warehouse: product, batch number, expiry date "
+                           "and quantity of each batch on the shelf."],
+    ["10", "Check", "Look at the Stock screen and the Dashboard."],
+], [12, 38, 120])
+tip("Prepare the product and customer lists in Excel first. Typing them in is then quick, and the "
+    "same list is useful for checking afterwards.")
+
+h1("2.1 Create the database")
+p("For the live system your IT person or the administrator creates a cloud database and runs the "
+  "one-time setup command. The full technical steps are in <b>LIVE_DATABASE_SETUP.md</b>. The setup "
+  "creates the first <b>admin</b> login, the two departments and the five warehouses for you.")
+p("To try the system on one computer first, simply open the app without connecting to a server. "
+  "The <b>First-time setup</b> window appears:")
+steps(["Enter a <b>Username</b> (e.g. <i>admin</i>), your <b>Full name</b> and a password twice.",
+       "To practise with sample records, tick <b>Fill with training data</b>. Leave it unticked for "
+       "a real, empty database.",
+       "Click <b>Create database &amp; admin</b>, then sign in."])
+img("firstrun", 100)
+
+h1("2.2 Company Settings")
+p("These details are printed on every invoice. Placeholders are shown in [square brackets]: "
+  "replace all of them.")
+steps(["Click <b>Company Settings</b> in the menu.",
+       "Fill in <b>Company name</b> (EOS Distribution), <b>Phone</b>, <b>Email</b>, <b>Website</b>, "
+       "<b>Company registration no.</b>, <b>Taxpayer ID (TIN)</b> and <b>Address</b>.",
+       "In <b>Bank details</b> type the bank name, account name, account number and branch, one per line.",
+       "Check <b>Invoice footer text</b>.",
+       "On the right: <b>Default payment terms (days)</b> (e.g. 30), <b>Expiry warning (days)</b> "
+       "(stock expiring within this many days is shown in amber), <b>Minimum shelf life to sell "
+       "(days)</b> (batches closer to expiry than this are never given to customers) and "
+       "<b>Default tax rate for new products</b>.",
+       "Click <b>Upload logo…</b> and choose the EOS Distribution logo file.",
+       "Click <b>Save settings</b>."])
+img("settings", 170)
+
+h1("2.3 Warehouses")
+p("The five warehouses already exist. Add their real addresses:")
+steps(["Click <b>Warehouses</b>. Double-click a warehouse (or select it and click <b>Edit</b>).",
+       "Type the <b>Address</b> and click <b>Save</b>.",
+       "Only one warehouse can be <b>Official warehouse</b> (North Dagon Main). It is the default "
+       "for new orders. Ticking it on another warehouse moves the flag there.",
+       "To add a new warehouse, click <b>New warehouse</b>, enter a short <b>Code</b> "
+       "(e.g. <i>YGN2</i>), <b>Name</b> and <b>Address</b>, and click <b>Save</b>.",
+       "A warehouse you no longer use: untick <b>Active</b>. Its history is kept."])
+img("warehouses", 170)
+
+h1("2.4 Departments")
+steps(["Click <b>Departments</b>. Check that <b>Ri and Co</b> and <b>Eucalyptus</b> are listed.",
+       "To rename one, double-click it, change <b>Name</b>, and click <b>Save</b>.",
+       "Departments are used for reports and dashboards only. Invoices always show EOS Distribution."])
+
+h1("2.5 Users & Roles")
+steps(["Click <b>Users &amp; Roles</b>, then <b>New user</b>.",
+       "Enter a <b>Username</b> (short, no spaces, e.g. <i>aung.k</i>), <b>Full name</b> (this name "
+       "appears on invoices as Sales Rep and on the dashboard) and <b>Email</b>.",
+       "Choose the <b>Role</b>: Admin, Manager, Sales or Warehouse (see 1.2).",
+       "Type a <b>Temporary password</b> and give it to the person privately. They must change it "
+       "when they first sign in.",
+       "Click <b>Save</b>. Repeat for every staff member."])
+img("user_form", 105)
+tip("Give every person their own login. Sales are credited to the person who is signed in, so "
+    "shared logins make the sales figures wrong.")
+
+h1("2.6 Suppliers")
+steps(["Click <b>Suppliers</b>, then <b>New supplier</b>.",
+       "Enter a <b>Supplier code</b> (e.g. <i>SUP01</i>), <b>Name</b>, <b>Contact person</b>, "
+       "<b>Phone</b>, <b>Email</b> and <b>Address</b>.",
+       "Click <b>Save</b>."])
+
+h1("2.7 Products")
+steps(["Click <b>Products</b>, then <b>New product</b>.",
+       "<b>SKU / Code</b>: your own short code, e.g. <i>PCM500</i>. It must be unique.",
+       "<b>Brand / product name</b> and <b>Generic name (INN)</b>, e.g. Paracetamol.",
+       "<b>Strength</b> (500 mg), <b>Dosage form</b> (Tablet), <b>Pack size</b> (10 x 10 tablets) "
+       "and <b>Selling unit</b> (Box). Quantities everywhere are counted in the selling unit.",
+       "<b>Category</b>, <b>Manufacturer</b> and <b>Storage conditions</b> (e.g. Store below 30°C).",
+       "<b>Selling price</b> per selling unit, <b>Standard cost</b> (what you pay; used for margins "
+       "and stock value) and <b>Commercial tax %</b>.",
+       "<b>Reorder level</b>: when available stock falls to this number, the product appears in "
+       "the low-stock report.",
+       "Click <b>Save</b>."])
+img("product_form", 160)
+
+h1("2.8 Customers")
+steps(["Click <b>Customers</b>, then <b>New customer</b>.",
+       "Enter <b>Customer code</b>, <b>Name</b> and <b>Type</b> (Pharmacy, Clinic, Hospital…).",
+       "Enter <b>Contact person</b>, <b>Phone</b>, <b>Email</b> and <b>Tax ID</b>.",
+       "<b>Billing address</b> is printed on invoices. Fill <b>Delivery address</b> only if goods "
+       "go somewhere else.",
+       "<b>Payment terms (days)</b>: how long they have to pay. <b>Credit limit</b> is optional.",
+       "Click <b>Save</b>."])
+img("customer_form", 160)
+
+h1("2.9 Opening stock")
+p("Enter the stock that is already on your shelves, one batch at a time. Do a stock count of "
+  "each warehouse first.")
+steps(["Click <b>Stock</b>, then <b>Opening stock…</b>.",
+       "Choose the <b>Product</b> (type part of the name to search) and the <b>Warehouse</b>.",
+       "Copy the <b>Batch / lot no.</b> and <b>Expiry date</b> exactly as printed on the box.",
+       "Enter the <b>Quantity</b> in selling units (e.g. boxes).",
+       "<b>Unit cost</b>: leave it to use the product's standard cost, or enter the actual cost of "
+       "that batch.",
+       "Click <b>Save &amp; add another</b> and continue with the next batch. Click <b>Save</b> for "
+       "the last one."])
+img("opening_stock", 115)
+note("Expired stock cannot be entered as opening stock. Keep it out of the count and dispose of "
+     "it according to your procedure.")
+
+h1("2.10 Check everything")
+steps(["Open <b>Stock</b>: every batch should be listed with the right warehouse and quantity.",
+       "Open <b>Reports → Stock summary</b> to compare totals with your count sheet.",
+       "Open the <b>Dashboard</b>: stock by warehouse should show all five warehouses.",
+       "Sign in once as a Sales user and once as a Warehouse user to check what they see."])
+
+# ---------------------------------------------------------------------------------- Part 3
+part("Part 3 · Everyday tasks")
+
+h1("3.1 Dashboard")
+p("The dashboard shows the most important figures and charts. Sales staff see only their own sales.")
+steps(["Click <b>Dashboard</b>.",
+       "Choose the <b>Period</b> (this month, last month, this quarter, last quarter, this year, "
+       "last 12 months).",
+       "Managers can pick one <b>Department</b> or one <b>Salesperson</b>.",
+       "Point at a bar to see the exact amount. Click <b>Table</b> on any chart to see the numbers "
+       "(and export them).",
+       "Click a figure at the top or an action item at the bottom to go to that screen."])
+h2("Using it in a meeting")
+steps(["Click <b>Presentation mode</b>: the dashboard fills the screen with larger text.",
+       "Press <b>Esc</b> to go back.",
+       "Click <b>Export PDF</b> to save a handout of the dashboard."])
+
+h1("3.2 Buying stock: purchase orders")
+steps(["Click <b>Purchase Orders</b>, then <b>New PO</b>.",
+       "Choose the <b>Supplier</b> and <b>Deliver to warehouse</b>. Optionally enter "
+       "<b>Expected delivery</b> and the <b>Supplier reference</b>.",
+       "Click <b>+ Add line</b> for each product, and enter <b>Quantity</b> and <b>Unit cost</b>.",
+       "Click <b>Save</b>. The PO is a <b>Draft</b>.",
+       "A manager selects it and clicks <b>Approve</b>. It can now be sent to the supplier."])
+img("po_form", 150)
+
+h1("3.3 Receiving goods")
+p("When the delivery arrives (Warehouse staff or Manager):")
+steps(["In <b>Purchase Orders</b>, select the order and click <b>Receive goods…</b>.",
+       "For each line, check the <b>Receive qty</b>. Change it if less arrived.",
+       "Type the <b>Batch no.</b> and <b>Expiry date</b> from the packaging.",
+       "If one product arrived in two batches, select the line and click <b>Split selected line "
+       "into another batch</b>, then share the quantity between the two lines.",
+       "Click <b>Receive into stock</b>. The stock is available to sell immediately.",
+       "If part of the order is still to come, the PO shows <b>Partially received</b>; receive the "
+       "rest later the same way."])
+img("receive", 165)
+
+h1("3.4 Customer orders")
+p("Use customer orders when goods need approval and picking before they leave the warehouse.")
+h2("Step 1: create the order (Sales)")
+steps(["Click <b>Customer Orders</b>, then <b>New order</b>.",
+       "Choose the <b>Department</b>, <b>Customer</b> and <b>Ship from warehouse</b>.",
+       "<b>Salesperson</b> is you. Managers can choose another salesperson.",
+       "Add the products. <b>Available</b> shows sellable stock; it turns red if you order more.",
+       "Click <b>Save as draft</b>."])
+img("order_form", 165)
+h2("Step 2: approve (Manager)")
+steps(["Select the order and click <b>Approve &amp; reserve stock</b>. The batches that expire first "
+       "are reserved for this customer."])
+h2("Step 3: pick and dispatch (Warehouse)")
+steps(["Select the order and click <b>View / pick list</b>. It shows exactly which batch to take "
+       "from the shelf. Click <b>Export pick list (CSV)</b> to print it.",
+       "When the goods are packed, click <b>Mark picked</b>.",
+       "When they leave the warehouse, click <b>Dispatch</b>. Stock is now deducted."])
+img("picklist", 165)
+h2("Step 4: invoice (Sales or Manager)")
+steps(["Select the dispatched order and click <b>Create invoice</b>.",
+       "Answer <b>Yes</b> to open the PDF to print or send."])
+tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
+    "is released.")
+
+h1("3.5 New invoice (quick)")
+p("For a sale that does not need approval and picking, such as a counter sale. Stock is taken "
+  "and the invoice issued in one step.")
+steps(["Click <b>Invoices</b>, then <b>New invoice…</b>.",
+       "Choose the <b>Department</b> (Ri and Co or Eucalyptus) and the <b>Customer</b>.",
+       "<b>Bill to name</b> and <b>Bill to address</b> fill in automatically; change them for this "
+       "invoice if needed.",
+       "Check <b>Ship from warehouse</b>, <b>Salesperson</b> and <b>Invoice date</b>.",
+       "Add the products and quantities. Check the total at the bottom right.",
+       "Click <b>Issue invoice</b>, then <b>Yes</b> to confirm.",
+       "Click <b>Yes</b> to open the PDF."])
+img("new_invoice", 165)
+note("If there is not enough stock for any line, the invoice is not created and nothing changes. "
+     "Reduce the quantity or choose another warehouse.")
+
+h1("3.6 Invoices and payments")
+steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid, Overdue or Paid.",
+       "<b>My sales only</b> (ticked for Sales staff) shows your own invoices. Untick it to see all.",
+       "To print an invoice again, select it and click <b>Open PDF</b> or <b>Save PDF…</b>.",
+       "When money arrives, select the invoice and click <b>Record payment…</b>.",
+       "Enter the <b>Amount received</b> (part payments are fine), <b>Payment date</b>, <b>Method</b> "
+       "and <b>Reference</b> (bank transaction ID or receipt number). Click <b>Save</b>.",
+       "Click <b>Payments</b> to see all payments on an invoice."])
+img("payment", 95)
+
+h1("3.7 Stock")
+steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by warehouse or expiry.",
+       "Rows in <b>red</b> have expired; <b>amber</b> rows expire soon.",
+       "<b>Adjust…</b>: correct the quantity after a stock count, or write off damaged or expired "
+       "stock. Choose a reason; every adjustment is recorded.",
+       "<b>Transfer…</b>: move stock to another warehouse (e.g. North Dagon Main to Pathein). "
+       "Choose the destination and quantity.",
+       "<b>Movement history</b>: everything that happened to the selected batch, and who did it."])
+img("stock", 170)
+
+h1("3.8 Reports")
+table([
+    ["Report", "Use it to"],
+    ["Stock summary", "See how much of each product is in each warehouse, and its value."],
+    ["Expiry report", "List batches expiring within a chosen number of days, to sell or return first."],
+    ["Aged receivables", "See who owes money and how late it is (Managers)."],
+    ["Sales", "Sales between two dates by product, customer, salesperson or department. "
+              "Sales staff see their own."],
+], [40, 130])
+steps(["Choose the dates or options and click <b>Run</b>.",
+       "Click <b>Export CSV</b> to open the report in Excel."])
+img("reports", 170)
+
+h1("3.9 EOS Dashboard app (Managers and Admins)")
+p("A separate app that opens straight to the dashboard. It reads the same live database but "
+  "cannot change anything, so it is safe on a meeting-room screen.")
+steps(["Open <b>EOS Dashboard</b> from the Start menu (or Applications on a Mac).",
+       "Sign in with your usual username and password. Sales and Warehouse logins are not accepted.",
+       "Choose the period, department and salesperson. Figures refresh every 5 minutes, or press "
+       "<b>F5</b>.",
+       "Use <b>Presentation mode</b> and <b>Export PDF</b> as in 3.1.",
+       "Click <b>Sign out</b> when you finish."])
+img("dash_app", 170)
+
+# ---------------------------------------------------------------------------------- Part 4
+part("Part 4 · Administration")
+
+h1("4.1 Staff joining, leaving and forgotten passwords")
+steps(["<b>Forgotten password:</b> in <b>Users &amp; Roles</b>, select the person, click "
+       "<b>Reset password…</b> and give them the temporary password. They choose a new one at sign-in.",
+       "<b>Change of job:</b> select the person, click <b>Edit</b> and change the <b>Role</b>.",
+       "<b>Someone leaves:</b> click <b>Edit</b> and untick <b>Account enabled</b>. Their past sales "
+       "stay in the reports. Do not reuse their login for someone else."])
+note("There must always be at least one active Admin. The system will not let you disable the last one.")
+
+h1("4.2 Audit log")
+steps(["Click <b>Audit Log</b> (Managers and Admins).",
+       "It lists every change: who, when and what. Search for an invoice number, product or name.",
+       "It cannot be edited or deleted by anyone using the app."])
+
+h1("4.3 Training database")
+p("Use a separate practice database for training new staff. Everything in it is sample data and "
+  "every screen shows the amber <b>TRAINING DATABASE</b> strip.")
+steps(["Your administrator creates a second database (e.g. <i>ecl_training</i>) with the training data.",
+       "To practise, open <b>Database connection settings…</b> and enter the training database name.",
+       "Switch back to <i>ecl_inventory</i> afterwards. Check that the amber strip has gone."])
+table([["Training login", "Password", "Role"],
+       ["manager", "Demo12345", "Manager"],
+       ["rico1, rico2", "Demo12345", "Sales, Ri and Co"],
+       ["euc1, euc2", "Demo12345", "Sales, Eucalyptus"],
+       ["warehouse", "Demo12345", "Warehouse"]], [55, 40, 75])
+
+h1("4.4 Installing a new version")
+steps(["The administrator installs the new version on their own computer first.",
+       "If the release notes say so, the administrator runs the database upgrade "
+       "(<i>EucalyptusInventoryAdmin.exe upgrade-db</i>).",
+       "Then install the new version on every other computer. A computer still on the old version "
+       "shows a message asking to be updated."])
+
+# ---------------------------------------------------------------------------------- Part 5
+part("Part 5 · Problems and questions")
+table([
+    ["Problem", "What to do"],
+    ["\"Cannot reach the database\"", "Check the internet connection. If it still fails, the "
+     "office's internet address may have changed: ask the administrator to add it to the "
+     "database's trusted sources."],
+    ["\"Invalid username or password\"", "Check Caps Lock and the keyboard language. If you "
+     "still cannot sign in, ask an Admin to reset your password (4.1)."],
+    ["A button is missing", "Your role does not allow that action. Ask a Manager."],
+    ["\"Not enough stock\"", "Some stock may be reserved for approved orders or too close to "
+     "expiry. Check <b>Stock</b> and the <b>Available</b> column, or use another warehouse."],
+    ["Invoice shows wrong company details", "Correct them in <b>Company Settings</b>. Reprinted "
+     "invoices use the new details."],
+    ["An invoice was entered by mistake", "Invoices cannot be deleted, so the record stays "
+     "complete. Tell a Manager; record any refund or credit outside the system for now."],
+    ["The dashboard looks out of date", "Press <b>F5</b>. Figures include invoices only, not "
+     "draft orders."],
+    ["\"The database needs upgrading\"", "Ask the administrator to run the database upgrade "
+     "(4.4)."],
+], [48, 122])
+p("For anything else, contact your system administrator.")
+
+
+def decorate(canv, doc):
+    if doc.page == 1:
+        canv.saveState()
+        canv.setFillColor(GREEN)
+        canv.rect(0, A4[1] - 8 * mm, A4[0], 8 * mm, stroke=0, fill=1)
+        canv.restoreState()
+        return
+    canv.saveState()
+    canv.setStrokeColor(colors.HexColor("#C9D3CE"))
+    canv.line(20 * mm, 14 * mm, A4[0] - 20 * mm, 14 * mm)
+    canv.setFont("Helvetica", 8)
+    canv.setFillColor(GREY)
+    canv.drawString(20 * mm, 9.5 * mm, "Inventory & Orders · User Guide")
+    canv.drawRightString(A4[0] - 20 * mm, 9.5 * mm, f"Page {doc.page}")
+    canv.setFillColor(GREEN)
+    canv.rect(0, A4[1] - 4 * mm, A4[0], 4 * mm, stroke=0, fill=1)
+    canv.restoreState()
+
+
+doc = Doc(str(OUT), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
+          bottomMargin=20 * mm, title="Inventory & Orders - User Guide", author="EOS Distribution")
+doc.multiBuild(story, onFirstPage=decorate, onLaterPages=decorate)
+print(f"Wrote {OUT}")

@@ -1,0 +1,159 @@
+"""Capture the screenshots used in the user guide, from a fresh training database.
+
+    QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 python tools/capture_guide_screens.py <out_dir>
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "guide-images")
+OUT.mkdir(parents=True, exist_ok=True)
+DB = Path(tempfile.mkdtemp()) / "guide.db"
+os.environ["ECL_DATABASE_URL"] = f"sqlite:///{DB}"
+
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
+
+app = QApplication(sys.argv)
+NEXT: list = [None]
+
+
+def _capture_exec(self):
+    """Instead of waiting for a click, show the dialog, photograph it and close it."""
+    self.show()
+    app.processEvents()
+    app.processEvents()
+    if NEXT[0]:
+        self.grab().save(str(OUT / f"{NEXT[0]}.png"))
+        NEXT[0] = None
+    self.close()
+    return 0
+
+
+QDialog.exec = _capture_exec
+QMessageBox.question = lambda *a, **k: QMessageBox.No
+
+from ecl_inventory import db, seed  # noqa: E402
+from ecl_inventory.services import users  # noqa: E402
+from ecl_inventory.ui import login as L  # noqa: E402
+from ecl_inventory.ui.dashboard_app import DashboardWindow  # noqa: E402
+from ecl_inventory.ui.main_window import MainWindow  # noqa: E402
+from ecl_inventory.ui.pages.sales import SalesOrderDialog  # noqa: E402
+from ecl_inventory.ui.style import QSS  # noqa: E402
+from ecl_inventory.ui.widgets import AppContext  # noqa: E402
+
+app.setStyle("Fusion")
+app.setStyleSheet(QSS)
+db.init_engine()
+db.create_schema()
+with db.session_scope() as s:
+    seed.load_demo_data(s, seed.bootstrap(s, "admin", "Admin12345"))
+
+
+def dialog(name, fn):
+    NEXT[0] = name
+    fn()
+
+
+def shot(w, name):
+    app.processEvents()
+    w.grab().save(str(OUT / f"{name}.png"))
+
+
+lg = L.LoginDialog()
+lg.show()
+shot(lg, "signin")
+conn = L.ConnectionDialog()
+conn.kind.setCurrentIndex(conn.kind.findData("pg"))     # show the shared-server fields
+dialog("connection", conn.exec)
+dialog("firstrun", lambda: L.FirstRunDialog().exec())
+
+with db.session_scope() as s:
+    admin = users.authenticate(s, "admin", "Admin12345")
+ctx = AppContext(admin)
+ctx.reload_settings()
+w = MainWindow(ctx)
+w.resize(1360, 820)
+w.show()
+P = {p.title: p for p in w.pages}
+
+
+def go(title):
+    w.nav.setCurrentRow(w.pages.index(P[title]))
+    app.processEvents()
+
+
+go("Dashboard")
+P["Dashboard"].period.setCurrentIndex(5)
+shot(w, "dashboard")
+go("Company Settings")
+shot(w, "settings")
+go("Warehouses")
+shot(w, "warehouses")
+dialog("warehouse_form", lambda: P["Warehouses"].open_editor(None))
+go("Departments")
+shot(w, "departments")
+go("Users & Roles")
+shot(w, "users")
+dialog("user_form", P["Users & Roles"]._add)
+go("Products")
+shot(w, "products")
+dialog("product_form", lambda: P["Products"].open_editor(None))
+go("Suppliers")
+dialog("supplier_form", lambda: P["Suppliers"].open_editor(None))
+go("Customers")
+shot(w, "customers")
+dialog("customer_form", lambda: P["Customers"].open_editor(None))
+go("Stock")
+shot(w, "stock")
+dialog("opening_stock", P["Stock"].opening)
+go("Purchase Orders")
+shot(w, "purchase_orders")
+dialog("po_form", lambda: P["Purchase Orders"]._edit(None))
+P["Purchase Orders"].table.select_id(2)                       # partly received PO
+dialog("receive", P["Purchase Orders"]._receive)
+go("Customer Orders")
+shot(w, "orders")
+draft = SalesOrderDialog(P["Customer Orders"], 51)
+draft.show()
+shot(draft, "order_form")
+draft.close()
+dialog("picklist", lambda: P["Customer Orders"]._view(50))
+go("Invoices")
+shot(w, "invoices")
+q = SalesOrderDialog(P["Invoices"], None, quick=True)
+q.show()
+q.department.setCurrentIndex(q.department.findText("Eucalyptus"))
+q.customer.setCurrentIndex(1)
+q.lines.table.removeRow(0)
+for pid, n in zip(list(q.products)[:2], (12, 5)):
+    r = q.lines.add_row({"Product": pid, "Quantity": n, "Unit price": q.products[pid].price})
+    q._fill_info(r, pid)
+q.lines.recalc_all()
+shot(q, "new_invoice")
+q.close()
+P["Invoices"].table.selectRow(0)
+dialog("payment", lambda: P["Invoices"]._pay(P["Invoices"].table.selected_id()))
+go("Reports")
+P["Reports"].tabs.setCurrentIndex(3)
+shot(w, "reports")
+w.timer.stop()
+w.close()
+
+ds = L.LoginDialog(dashboard=True)
+ds.show()
+shot(ds, "dash_signin")
+with db.session_scope() as s:
+    mgr = users.authenticate(s, "manager", seed.DEMO_PASSWORD)
+mctx = AppContext(mgr)
+mctx.reload_settings()
+db.set_read_only()
+dw = DashboardWindow(mctx)
+dw.resize(1400, 880)
+dw.show()
+dw.page.period.setCurrentIndex(dw.page.period.findData("last_12"))
+shot(dw, "dash_app")
+dw.timer.stop()
+print(f"Saved {len(list(OUT.glob('*.png')))} screenshots to {OUT}")

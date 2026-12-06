@@ -60,6 +60,19 @@ class AppContext:
             fn()
 
 
+def guide_button() -> QPushButton:
+    """Top-bar button that opens the PDF user guide."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    from ..config import user_guide_path
+    b = QPushButton("User guide")
+    b.setToolTip("Step-by-step instructions for every screen (PDF)")
+    b.setShortcut("F1")
+    b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_guide_path()))))
+    return b
+
+
 def training_banner() -> QLabel:
     """Amber strip shown on every screen when connected to the practice database."""
     lab = QLabel("TRAINING DATABASE  ·  sample records for practice, not real business data")

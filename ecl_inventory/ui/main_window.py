@@ -19,7 +19,7 @@ from .pages.purchasing import PurchaseOrdersPage
 from .pages.reports import ReportsPage
 from .pages.sales import SalesOrdersPage
 from .pages.stock import StockPage
-from .widgets import AppContext, Page, training_banner
+from .widgets import AppContext, Page, guide_button, training_banner
 
 AUTO_REFRESH_MS = 60_000
 
@@ -89,7 +89,7 @@ class MainWindow(QMainWindow):
         pw.clicked.connect(lambda: ChangePasswordDialog(ctx.user, parent=self).exec())
         logout = QPushButton("Log out")
         logout.clicked.connect(self._logout)
-        for b in (refresh, pw, logout):
+        for b in (guide_button(), refresh, pw, logout):
             tl.addWidget(b)
         right.addWidget(top)
         if ctx.training:

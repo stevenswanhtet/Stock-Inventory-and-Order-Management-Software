@@ -1,0 +1,187 @@
+"""Dashboard figures and reports."""
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from ..models import (Batch, Customer, Invoice, InvoiceLine, Product, PurchaseOrder, SalesOrder,
+                      StockLevel, Warehouse)
+from ..security import CurrentUser, Perm
+from .common import get_settings, require, today
+from .purchasing import POStatus
+from .sales import SOStatus
+
+
+@dataclass
+class Dashboard:
+    low_stock: int = 0
+    expiring_soon: int = 0
+    expired_on_hand: int = 0
+    orders_awaiting_approval: int = 0
+    orders_to_pick: int = 0
+    orders_to_dispatch: int = 0
+    orders_to_invoice: int = 0
+    pos_awaiting_approval: int = 0
+    pos_to_receive: int = 0
+    outstanding_total: Decimal | None = None
+    overdue_total: Decimal | None = None
+    overdue_count: int = 0
+    sales_this_month: Decimal | None = None
+
+
+def _count_status(session: Session, model, *statuses: str) -> int:
+    return session.scalar(select(func.count(model.id)).where(model.status.in_(statuses))) or 0
+
+
+def dashboard(session: Session, user: CurrentUser) -> Dashboard:
+    d = Dashboard()
+    settings = get_settings(session)
+    t = today()
+    if user.can(Perm.VIEW_STOCK):
+        d.low_stock = len(low_stock(session, user))
+        d.expiring_soon = session.scalar(
+            select(func.count(StockLevel.id)).join(StockLevel.batch)
+            .where(StockLevel.quantity > 0, Batch.expiry_date > t,
+                   Batch.expiry_date <= t + dt.timedelta(days=settings.expiry_warning_days))) or 0
+        d.expired_on_hand = session.scalar(
+            select(func.count(StockLevel.id)).join(StockLevel.batch)
+            .where(StockLevel.quantity > 0, Batch.expiry_date <= t)) or 0
+    if user.can(Perm.VIEW_SALES_ORDERS):
+        d.orders_awaiting_approval = _count_status(session, SalesOrder, SOStatus.DRAFT)
+        d.orders_to_pick = _count_status(session, SalesOrder, SOStatus.APPROVED)
+        d.orders_to_dispatch = _count_status(session, SalesOrder, SOStatus.PICKED)
+        d.orders_to_invoice = _count_status(session, SalesOrder, SOStatus.DISPATCHED)
+    if user.can(Perm.VIEW_PURCHASE_ORDERS):
+        d.pos_awaiting_approval = _count_status(session, PurchaseOrder, POStatus.DRAFT)
+        d.pos_to_receive = _count_status(session, PurchaseOrder, *POStatus.OPEN)
+    if user.can(Perm.VIEW_INVOICES):
+        open_invs = list(session.scalars(select(Invoice).where(Invoice.total > Invoice.amount_paid)))
+        d.outstanding_total = sum((i.balance for i in open_invs), Decimal(0))
+        overdue = [i for i in open_invs if i.due_date < t]
+        d.overdue_total = sum((i.balance for i in overdue), Decimal(0))
+        d.overdue_count = len(overdue)
+        start = t.replace(day=1)
+        d.sales_this_month = session.scalar(
+            select(func.coalesce(func.sum(Invoice.total), 0)).where(Invoice.issue_date >= start))
+    return d
+
+
+@dataclass
+class ProductStock:
+    product_id: int
+    sku: str
+    name: str
+    unit: str
+    reorder_level: int
+    by_warehouse: dict[str, int] = field(default_factory=dict)
+    reserved: int = 0
+    value: Decimal = Decimal(0)
+
+    @property
+    def on_hand(self) -> int:
+        return sum(self.by_warehouse.values())
+
+    @property
+    def available(self) -> int:
+        return self.on_hand - self.reserved
+
+
+def stock_summary(session: Session, user: CurrentUser) -> tuple[list[str], list[ProductStock]]:
+    """On-hand per product per warehouse, with cost valuation."""
+    require(user, Perm.VIEW_STOCK_REPORTS)
+    warehouses = [w.code for w in session.scalars(
+        select(Warehouse).where(Warehouse.active.is_(True)).order_by(Warehouse.code))]
+    products = {p.id: ProductStock(p.id, p.sku, p.display_name, p.unit, p.reorder_level)
+                for p in session.scalars(select(Product).where(Product.active.is_(True))
+                                         .order_by(Product.name))}
+    rows = session.execute(
+        select(Batch.product_id, Warehouse.code, StockLevel.quantity, StockLevel.reserved, Batch.unit_cost)
+        .join(StockLevel.batch).join(StockLevel.warehouse).where(StockLevel.quantity > 0))
+    for pid, wcode, qty, reserved, cost in rows:
+        ps = products.get(pid)
+        if ps is None:
+            continue
+        ps.by_warehouse[wcode] = ps.by_warehouse.get(wcode, 0) + qty
+        ps.reserved += reserved
+        ps.value += (cost or Decimal(0)) * qty
+    return warehouses, list(products.values())
+
+
+def low_stock(session: Session, user: CurrentUser) -> list[ProductStock]:
+    _, rows = stock_summary(session, user) if user.can(Perm.VIEW_STOCK_REPORTS) else ([], [])
+    return [r for r in rows if r.reorder_level > 0 and r.available <= r.reorder_level]
+
+
+@dataclass
+class ReceivableRow:
+    customer_id: int
+    customer: str
+    invoices: int = 0
+    current: Decimal = Decimal(0)
+    d1_30: Decimal = Decimal(0)
+    d31_60: Decimal = Decimal(0)
+    d61_90: Decimal = Decimal(0)
+    d90_plus: Decimal = Decimal(0)
+
+    @property
+    def total(self) -> Decimal:
+        return self.current + self.d1_30 + self.d31_60 + self.d61_90 + self.d90_plus
+
+
+def aged_receivables(session: Session, user: CurrentUser,
+                     as_of: dt.date | None = None) -> list[ReceivableRow]:
+    require(user, Perm.VIEW_FINANCIAL_REPORTS)
+    as_of = as_of or today()
+    rows: dict[int, ReceivableRow] = {}
+    invoices = session.scalars(select(Invoice).options(selectinload(Invoice.customer))
+                               .where(Invoice.total > Invoice.amount_paid))
+    for inv in invoices:
+        r = rows.setdefault(inv.customer_id, ReceivableRow(inv.customer_id, inv.customer.name))
+        r.invoices += 1
+        overdue = (as_of - inv.due_date).days
+        bal = inv.balance
+        if overdue <= 0:
+            r.current += bal
+        elif overdue <= 30:
+            r.d1_30 += bal
+        elif overdue <= 60:
+            r.d31_60 += bal
+        elif overdue <= 90:
+            r.d61_90 += bal
+        else:
+            r.d90_plus += bal
+    return sorted(rows.values(), key=lambda r: r.total, reverse=True)
+
+
+@dataclass
+class SalesRow:
+    key: str
+    name: str
+    quantity: int = 0
+    net: Decimal = Decimal(0)
+    tax: Decimal = Decimal(0)
+    total: Decimal = Decimal(0)
+
+
+def sales_by(session: Session, user: CurrentUser, start: dt.date, end: dt.date,
+             group: str = "product") -> list[SalesRow]:
+    require(user, Perm.VIEW_FINANCIAL_REPORTS)
+    q = (select(InvoiceLine, Invoice).join(InvoiceLine.invoice)
+         .where(Invoice.issue_date >= start, Invoice.issue_date <= end))
+    out: dict[str, SalesRow] = {}
+    cust_names = {c.id: (c.code, c.name) for c in session.scalars(select(Customer))}
+    for line, inv in session.execute(q):
+        if group == "customer":
+            code, name = cust_names.get(inv.customer_id, ("?", inv.bill_to_name))
+        else:
+            code, name = line.sku, line.description
+        r = out.setdefault(code, SalesRow(code, name))
+        r.quantity += line.quantity
+        r.net += line.net_amount
+        r.tax += line.tax_amount
+        r.total += line.line_total
+    return sorted(out.values(), key=lambda r: r.total, reverse=True)

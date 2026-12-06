@@ -1,0 +1,301 @@
+"""Login, database connection settings, first-run setup and password change."""
+from __future__ import annotations
+
+from urllib.parse import quote_plus, urlsplit, unquote
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout)
+from sqlalchemy import inspect, text
+
+from .. import db
+from ..config import APP_VERSION, get_database_url, resource_path, save_database_url
+from ..security import CurrentUser
+from ..services import users
+from ..services.common import ServiceError
+from .widgets import primary_button, show_error
+
+
+def describe_url(url: str) -> str:
+    if url.startswith("sqlite"):
+        return "Local demo database (this PC only)"
+    p = urlsplit(url)
+    return f"{p.hostname}:{p.port or 5432}/{p.path.lstrip('/')}"
+
+
+class ConnectionDialog(QDialog):
+    """Lets an admin point the app at the shared PostgreSQL server."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Database connection")
+        self.setMinimumWidth(460)
+        form = QFormLayout(self)
+        self.kind = QComboBox()
+        self.kind.addItem("Shared PostgreSQL server (recommended)", "pg")
+        self.kind.addItem("Local demo database on this PC", "sqlite")
+        self.host = QLineEdit()
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setValue(5432)
+        self.dbname = QLineEdit("ecl_inventory")
+        self.user = QLineEdit("ecl_app")
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.Password)
+        self.ssl = QComboBox()
+        for mode in ["prefer", "require", "verify-full", "disable"]:
+            self.ssl.addItem(mode, mode)
+        form.addRow("Type", self.kind)
+        form.addRow("Server host", self.host)
+        form.addRow("Port", self.port)
+        form.addRow("Database", self.dbname)
+        form.addRow("DB user", self.user)
+        form.addRow("DB password", self.pw)
+        form.addRow("SSL mode", self.ssl)
+        hint = QLabel("These are the database server credentials, not your personal login. "
+                      "Your administrator will provide them.")
+        hint.setWordWrap(True)
+        hint.setObjectName("Hint")
+        form.addRow(hint)
+        self._prefill(get_database_url())
+        self.kind.currentIndexChanged.connect(self._toggle)
+        self._toggle()
+        bar = QHBoxLayout()
+        test = QPushButton("Test connection")
+        test.clicked.connect(self._test)
+        bar.addWidget(test)
+        bar.addStretch(1)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._save)
+        bb.rejected.connect(self.reject)
+        bar.addWidget(bb)
+        form.addRow(bar)
+
+    def _prefill(self, url: str) -> None:
+        if url.startswith("sqlite"):
+            self.kind.setCurrentIndex(1)
+            return
+        p = urlsplit(url)
+        self.host.setText(p.hostname or "")
+        self.port.setValue(p.port or 5432)
+        self.dbname.setText(p.path.lstrip("/"))
+        self.user.setText(unquote(p.username or ""))
+        self.pw.setText(unquote(p.password or ""))
+        if "sslmode=" in (p.query or ""):
+            mode = p.query.split("sslmode=")[1].split("&")[0]
+            self.ssl.setCurrentIndex(max(self.ssl.findData(mode), 0))
+
+    def _toggle(self):
+        pg = self.kind.currentData() == "pg"
+        for w in (self.host, self.port, self.dbname, self.user, self.pw, self.ssl):
+            w.setEnabled(pg)
+
+    def url(self) -> str:
+        if self.kind.currentData() == "sqlite":
+            from ..config import default_sqlite_url
+            return default_sqlite_url()
+        return (f"postgresql+psycopg://{quote_plus(self.user.text().strip())}:"
+                f"{quote_plus(self.pw.text())}@{self.host.text().strip()}:{self.port.value()}/"
+                f"{self.dbname.text().strip()}?sslmode={self.ssl.currentData()}")
+
+    def _test(self) -> bool:
+        try:
+            eng = db.make_engine(self.url())
+            with eng.connect() as c:
+                c.execute(text("SELECT 1"))
+            eng.dispose()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Connection failed", str(exc).splitlines()[0][:400])
+            return False
+        QMessageBox.information(self, "Connection OK", "Connected to the database successfully.")
+        return True
+
+    def _save(self):
+        if self.kind.currentData() == "pg" and not self.host.text().strip():
+            QMessageBox.warning(self, "Missing host", "Enter the database server host name.")
+            return
+        save_database_url(self.url())
+        db.init_engine(self.url())
+        self.accept()
+
+
+class FirstRunDialog(QDialog):
+    """Shown when the database is empty: creates tables and the first Admin."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("First-time setup")
+        self.setMinimumWidth(440)
+        form = QFormLayout(self)
+        intro = QLabel("This database has not been set up yet. Create the first <b>Admin</b> "
+                       "account. You can add other users after logging in.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        self.username = QLineEdit("admin")
+        self.full = QLineEdit()
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.Password)
+        self.pw2 = QLineEdit()
+        self.pw2.setEchoMode(QLineEdit.Password)
+        form.addRow("Username", self.username)
+        form.addRow("Full name", self.full)
+        form.addRow("Password", self.pw)
+        form.addRow("Confirm password", self.pw2)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Create database && admin")
+        bb.accepted.connect(self._go)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+
+    def _go(self):
+        if self.pw.text() != self.pw2.text():
+            QMessageBox.warning(self, "Passwords differ", "The two passwords do not match.")
+            return
+        from ..seed import bootstrap
+        try:
+            db.create_schema()
+            with db.session_scope() as s:
+                bootstrap(s, self.username.text(), self.pw.text(),
+                          self.full.text().strip() or "System Administrator")
+        except ServiceError as exc:
+            QMessageBox.warning(self, "Cannot create admin", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, "Setup failed", exc)
+            return
+        QMessageBox.information(self, "Ready", "Setup complete. Please log in.")
+        self.accept()
+
+
+class ChangePasswordDialog(QDialog):
+    def __init__(self, user: CurrentUser, forced: bool = False, parent=None):
+        super().__init__(parent)
+        self.user = user
+        self.setWindowTitle("Change password")
+        form = QFormLayout(self)
+        if forced:
+            msg = QLabel("Please choose a new password before continuing.")
+            msg.setWordWrap(True)
+            form.addRow(msg)
+        self.old = QLineEdit()
+        self.new = QLineEdit()
+        self.new2 = QLineEdit()
+        for w in (self.old, self.new, self.new2):
+            w.setEchoMode(QLineEdit.Password)
+        form.addRow("Current password", self.old)
+        form.addRow("New password", self.new)
+        form.addRow("Confirm new password", self.new2)
+        hint = QLabel("At least 8 characters, including letters and numbers.")
+        hint.setObjectName("Hint")
+        form.addRow(hint)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._go)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+
+    def _go(self):
+        if self.new.text() != self.new2.text():
+            QMessageBox.warning(self, "Passwords differ", "The new passwords do not match.")
+            return
+        try:
+            with db.session_scope() as s:
+                users.change_own_password(s, self.user, self.old.text(), self.new.text())
+        except ServiceError as exc:
+            QMessageBox.warning(self, "Cannot change password", str(exc))
+            return
+        QMessageBox.information(self, "Done", "Your password has been changed.")
+        self.accept()
+
+
+class LoginDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.user: CurrentUser | None = None
+        self.setWindowTitle("Eucalyptus Co.Ltd - Sign in")
+        self.setFixedWidth(400)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(32, 24, 32, 20)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(resource_path("assets", "logo.png"))).scaledToHeight(
+            120, Qt.SmoothTransformation))
+        logo.setAlignment(Qt.AlignCenter)
+        lay.addWidget(logo)
+        title = QLabel("Inventory & Order Management")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("font-size: 13pt; font-weight: 600; color: #0B3D24; margin: 8px 0 14px 0;")
+        lay.addWidget(title)
+        form = QFormLayout()
+        self.username = QLineEdit()
+        self.username.setPlaceholderText("Username")
+        self.password = QLineEdit()
+        self.password.setPlaceholderText("Password")
+        self.password.setEchoMode(QLineEdit.Password)
+        form.addRow("Username", self.username)
+        form.addRow("Password", self.password)
+        lay.addLayout(form)
+        self.error = QLabel()
+        self.error.setObjectName("ErrorLabel")
+        self.error.setWordWrap(True)
+        lay.addWidget(self.error)
+        self.login_btn = primary_button("Sign in")
+        self.login_btn.setDefault(True)
+        self.login_btn.clicked.connect(self._login)
+        lay.addWidget(self.login_btn)
+        self.conn_label = QLabel()
+        self.conn_label.setObjectName("Hint")
+        self.conn_label.setAlignment(Qt.AlignCenter)
+        self.conn_label.setWordWrap(True)
+        lay.addSpacing(6)
+        lay.addWidget(self.conn_label)
+        conn = QPushButton("Database connection settings...")
+        conn.setFlat(True)
+        conn.setStyleSheet("border: none; color: #01713E; text-decoration: underline;")
+        conn.setCursor(Qt.PointingHandCursor)
+        conn.clicked.connect(self._connection)
+        lay.addWidget(conn, alignment=Qt.AlignCenter)
+        ver = QLabel(f"Version {APP_VERSION}")
+        ver.setObjectName("Hint")
+        ver.setAlignment(Qt.AlignCenter)
+        lay.addWidget(ver)
+        self._update_conn()
+        self.username.setFocus()
+
+    def _update_conn(self):
+        self.conn_label.setText("Database: " + describe_url(get_database_url()))
+
+    def _connection(self):
+        if ConnectionDialog(self).exec():
+            self._update_conn()
+
+    def _needs_setup(self) -> bool:
+        insp = inspect(db.get_engine())
+        if not insp.has_table("users"):
+            return True
+        with db.session_scope() as s:
+            return users.user_count(s) == 0
+
+    def _login(self):
+        self.error.clear()
+        try:
+            if self._needs_setup():
+                if FirstRunDialog(self).exec():
+                    self.password.clear()
+                return
+            with db.session_scope() as s:
+                self.user = users.authenticate(s, self.username.text(), self.password.text())
+                forced = users.must_change_password(s, self.user.id)
+        except users.AuthenticationError as exc:
+            self.error.setText(str(exc))
+            self.password.selectAll()
+            self.password.setFocus()
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.error.setText("Cannot reach the database. Check your network connection or "
+                               "click 'Connection...'.")
+            show_error(self, "Database connection failed", exc)
+            return
+        if forced and not ChangePasswordDialog(self.user, forced=True, parent=self).exec():
+            self.user = None
+            return
+        self.accept()

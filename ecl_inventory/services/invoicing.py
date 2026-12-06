@@ -1,0 +1,135 @@
+"""Invoices and customer payments."""
+from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder
+from ..security import CurrentUser, Perm
+from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
+                     require, round_money, to_decimal, today)
+from .sales import SOStatus, line_amounts
+
+PAYMENT_METHODS = ["Bank transfer", "Cash", "Cheque", "Mobile payment", "Other"]
+INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID"]
+
+
+def create_invoice(session: Session, user: CurrentUser, order_id: int,
+                   issue_date: dt.date | None = None, notes: str = "") -> Invoice:
+    """Invoice a dispatched order. One invoice line per product batch shipped."""
+    require(user, Perm.CREATE_INVOICES)
+    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if order.status != SOStatus.DISPATCHED:
+        raise ValidationError(f"{order.number} must be dispatched before it can be invoiced "
+                              f"(currently {order.status.lower()}).")
+    if order.invoice is not None:
+        raise ValidationError(f"{order.number} has already been invoiced ({order.invoice.number}).")
+    settings = get_settings(session)
+    decimals = settings.currency_decimals
+    issue_date = issue_date or today()
+    customer = order.customer
+    terms = customer.payment_terms_days if customer.payment_terms_days is not None \
+        else settings.payment_terms_days
+
+    inv = Invoice(
+        number=next_document_number(session, "INV", issue_date), order_id=order.id,
+        customer_id=customer.id, issue_date=issue_date,
+        due_date=issue_date + dt.timedelta(days=terms),
+        bill_to_name=customer.name, bill_to_address=customer.billing_address,
+        bill_to_tax_id=customer.tax_id, ship_to_address=order.delivery_address,
+        customer_ref=order.customer_ref, notes=notes.strip(), created_by_id=user.id,
+        subtotal=Decimal(0), discount_total=Decimal(0), tax_total=Decimal(0), total=Decimal(0),
+    )
+    pos = 0
+    gross_total = disc_total = net_total = tax_total = Decimal(0)
+    for line in order.lines:
+        product = line.product
+        parts = [(a.stock_level.batch, a.quantity) for a in line.allocations] or [(None, line.quantity)]
+        for batch, qty in parts:
+            pos += 1
+            amt = line_amounts(qty, line.unit_price, line.discount_pct, line.tax_rate, decimals)
+            inv.lines.append(InvoiceLine(
+                position=pos, product_id=product.id, sku=product.sku,
+                description=product.display_name + (f" ({product.pack_size})" if product.pack_size else ""),
+                batch_no=batch.batch_no if batch else "",
+                expiry_date=batch.expiry_date if batch else None, unit=product.unit,
+                quantity=qty, unit_price=line.unit_price, discount_pct=line.discount_pct,
+                tax_rate=line.tax_rate, net_amount=amt.net, tax_amount=amt.tax, line_total=amt.total,
+            ))
+            gross_total += amt.gross
+            disc_total += amt.discount
+            net_total += amt.net
+            tax_total += amt.tax
+    inv.subtotal = gross_total
+    inv.discount_total = disc_total
+    inv.tax_total = tax_total
+    inv.total = net_total + tax_total
+    session.add(inv)
+    order.status = SOStatus.INVOICED
+    session.flush()
+    audit(session, user, "create", "invoice", inv.id, f"{inv.number} for {order.number}")
+    return inv
+
+
+def list_invoices(session: Session, user: CurrentUser, status: str | None = None,
+                  search: str = "", customer_id: int | None = None) -> list[Invoice]:
+    require(user, Perm.VIEW_INVOICES)
+    q = (select(Invoice).options(selectinload(Invoice.customer), selectinload(Invoice.order))
+         .order_by(Invoice.id.desc()))
+    if customer_id:
+        q = q.where(Invoice.customer_id == customer_id)
+    if search:
+        like = f"%{search.strip().lower()}%"
+        q = q.join(Invoice.customer).where(
+            (Invoice.number.ilike(like)) | (Customer.name.ilike(like)) | (Invoice.customer_ref.ilike(like)))
+    invoices = list(session.scalars(q))
+    if status:
+        t = today()
+        invoices = [i for i in invoices if i.status_on(t) == status]
+    return invoices
+
+
+def get_invoice(session: Session, user: CurrentUser, invoice_id: int) -> Invoice:
+    require(user, Perm.VIEW_INVOICES)
+    return get_or_404(session, Invoice, invoice_id)
+
+
+def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amount,
+                   payment_date: dt.date | None = None, method: str = "Bank transfer",
+                   reference: str = "", note: str = "") -> Payment:
+    require(user, Perm.RECORD_PAYMENTS)
+    inv = get_or_404(session, Invoice, invoice_id, lock=True)
+    decimals = get_settings(session).currency_decimals
+    amount = round_money(to_decimal(amount, "Amount"), decimals)
+    if amount <= 0:
+        raise ValidationError("Payment amount must be greater than zero.")
+    if amount > inv.balance:
+        raise ValidationError(f"Payment of {amount:,} exceeds the outstanding balance of {inv.balance:,}.")
+    payment_date = payment_date or today()
+    if payment_date > today():
+        raise ValidationError("Payment date cannot be in the future.")
+    payment = Payment(invoice_id=inv.id, payment_date=payment_date, amount=amount,
+                      method=method or "Other", reference=reference.strip(), note=note.strip(),
+                      recorded_by_id=user.id)
+    inv.payments.append(payment)
+    inv.amount_paid = inv.amount_paid + amount
+    session.flush()
+    audit(session, user, "payment", "invoice", inv.id, f"{inv.number}: {amount:,} via {method}")
+    return payment
+
+
+def void_payment(session: Session, user: CurrentUser, payment_id: int, reason: str) -> None:
+    """Remove a payment recorded in error (Manager/Admin)."""
+    require(user, Perm.VIEW_FINANCIAL_REPORTS, Perm.RECORD_PAYMENTS)
+    if not reason.strip():
+        raise ValidationError("A reason is required to void a payment.")
+    payment = get_or_404(session, Payment, payment_id)
+    inv = get_or_404(session, Invoice, payment.invoice_id, lock=True)
+    inv.amount_paid = inv.amount_paid - payment.amount
+    inv.payments.remove(payment)
+    session.flush()
+    audit(session, user, "void_payment", "invoice", inv.id,
+          f"{inv.number}: voided {payment.amount:,} ({reason.strip()})")

@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec.bak
+.pytest_cache/
+*.db
+*.dump
+deploy/.env
+deploy/backups/
+packaging/Output/

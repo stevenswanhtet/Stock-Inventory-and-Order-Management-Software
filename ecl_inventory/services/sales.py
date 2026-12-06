@@ -1,0 +1,219 @@
+"""Customer orders: Draft -> Approved -> Picked -> Dispatched -> Invoiced."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..models import (Allocation, Customer, Product, SalesOrder, SalesOrderLine, StockLevel,
+                      Warehouse, utcnow)
+from ..security import CurrentUser, Perm
+from . import inventory
+from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
+                     require, round_money, to_decimal, today)
+
+
+class SOStatus:
+    DRAFT = "DRAFT"
+    APPROVED = "APPROVED"
+    PICKED = "PICKED"
+    DISPATCHED = "DISPATCHED"
+    INVOICED = "INVOICED"
+    CANCELLED = "CANCELLED"
+
+    ALL = [DRAFT, APPROVED, PICKED, DISPATCHED, INVOICED, CANCELLED]
+
+
+@dataclass
+class SOLineInput:
+    product_id: int
+    quantity: int
+    discount_pct: Decimal | str | int = 0
+    unit_price: Decimal | str | None = None   # None = product list price
+
+
+@dataclass
+class LineAmounts:
+    gross: Decimal
+    discount: Decimal
+    net: Decimal
+    tax: Decimal
+    total: Decimal
+
+
+def line_amounts(quantity: int, unit_price: Decimal, discount_pct: Decimal, tax_rate: Decimal,
+                 decimals: int) -> LineAmounts:
+    gross = round_money(unit_price * quantity, decimals)
+    discount = round_money(gross * discount_pct / 100, decimals)
+    net = gross - discount
+    tax = round_money(net * tax_rate / 100, decimals)
+    return LineAmounts(gross, discount, net, tax, net + tax)
+
+
+def order_totals(order: SalesOrder, decimals: int) -> LineAmounts:
+    totals = [line_amounts(l.quantity, l.unit_price, l.discount_pct, l.tax_rate, decimals)
+              for l in order.lines]
+    z = Decimal(0)
+    return LineAmounts(sum((t.gross for t in totals), z), sum((t.discount for t in totals), z),
+                       sum((t.net for t in totals), z), sum((t.tax for t in totals), z),
+                       sum((t.total for t in totals), z))
+
+
+def list_orders(session: Session, user: CurrentUser, status: str | None = None,
+                search: str = "") -> list[SalesOrder]:
+    require(user, Perm.VIEW_SALES_ORDERS)
+    q = (select(SalesOrder)
+         .options(selectinload(SalesOrder.lines), selectinload(SalesOrder.customer),
+                  selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by))
+         .order_by(SalesOrder.id.desc()))
+    if status:
+        q = q.where(SalesOrder.status == status)
+    if search:
+        like = f"%{search.strip().lower()}%"
+        q = q.join(SalesOrder.customer).where(
+            (SalesOrder.number.ilike(like)) | (Customer.name.ilike(like))
+            | (SalesOrder.customer_ref.ilike(like)))
+    return list(session.scalars(q))
+
+
+def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehouse_id: int,
+               lines: list[SOLineInput], customer_ref: str = "", delivery_address: str = "",
+               notes: str = "", order_id: int | None = None) -> SalesOrder:
+    require(user, Perm.CREATE_SALES_ORDERS)
+    customer = get_or_404(session, Customer, customer_id)
+    if not customer.active:
+        raise ValidationError(f"Customer {customer.name} is inactive.")
+    wh = get_or_404(session, Warehouse, warehouse_id)
+    if not wh.active:
+        raise ValidationError(f"Warehouse {wh.code} is inactive.")
+    if not lines:
+        raise ValidationError("Add at least one product line.")
+    can_override_price = user.can(Perm.EDIT_PRODUCTS)
+
+    if order_id:
+        order = get_or_404(session, SalesOrder, order_id, lock=True)
+        if order.status != SOStatus.DRAFT:
+            raise ValidationError("Only draft orders can be edited.")
+        if order.created_by_id != user.id and not user.can(Perm.APPROVE_SALES_ORDERS):
+            raise ValidationError("You can only edit orders you created.")
+        order.lines.clear()
+        session.flush()
+    else:
+        order = SalesOrder(number=next_document_number(session, "SO"), order_date=today(),
+                           created_by_id=user.id, status=SOStatus.DRAFT,
+                           customer_id=customer.id, warehouse_id=wh.id)
+        session.add(order)
+
+    seen = set()
+    for ln in lines:
+        product = get_or_404(session, Product, ln.product_id)
+        if not product.active:
+            raise ValidationError(f"{product.name} is inactive and cannot be ordered.")
+        if product.id in seen:
+            raise ValidationError(f"{product.name} appears more than once. Combine the lines.")
+        seen.add(product.id)
+        try:
+            qty = int(ln.quantity)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("Quantities must be whole numbers.") from exc
+        if qty <= 0:
+            raise ValidationError(f"Quantity for {product.name} must be greater than zero.")
+        disc = to_decimal(ln.discount_pct, "Discount")
+        if not 0 <= disc <= 100:
+            raise ValidationError("Discount must be between 0 and 100%.")
+        price = product.sell_price
+        if ln.unit_price is not None and can_override_price:
+            price = to_decimal(ln.unit_price, "Unit price")
+            if price < 0:
+                raise ValidationError("Unit price cannot be negative.")
+        order.lines.append(SalesOrderLine(product_id=product.id, quantity=qty, unit_price=price,
+                                          discount_pct=disc, tax_rate=product.tax_rate))
+    order.customer_id = customer.id
+    order.warehouse_id = wh.id
+    order.customer_ref = customer_ref.strip()
+    order.delivery_address = delivery_address.strip() or customer.delivery_address or customer.billing_address
+    order.notes = notes.strip()
+    session.flush()
+    audit(session, user, "update" if order_id else "create", "sales_order", order.id, order.number)
+    return order
+
+
+def approve_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
+    """Approve a draft and reserve stock batch-by-batch (first expiry, first out)."""
+    require(user, Perm.APPROVE_SALES_ORDERS)
+    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if order.status != SOStatus.DRAFT:
+        raise ValidationError(f"{order.number} is {order.status.lower()}, not a draft.")
+    if not order.customer.active:
+        raise ValidationError(f"Customer {order.customer.name} is inactive.")
+    for line in order.lines:
+        for level, qty in inventory.allocate_fefo(session, line.product_id, order.warehouse_id,
+                                                  line.quantity):
+            line.allocations.append(Allocation(stock_level_id=level.id, quantity=qty))
+    order.status = SOStatus.APPROVED
+    order.approved_by_id = user.id
+    order.approved_at = utcnow()
+    session.flush()
+    audit(session, user, "approve", "sales_order", order.id, order.number)
+    return order
+
+
+def mark_picked(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
+    require(user, Perm.PICK_DISPATCH)
+    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if order.status != SOStatus.APPROVED:
+        raise ValidationError(f"{order.number} must be approved before it can be picked.")
+    order.status = SOStatus.PICKED
+    order.picked_by_id = user.id
+    order.picked_at = utcnow()
+    audit(session, user, "pick", "sales_order", order.id, order.number)
+    return order
+
+
+def dispatch(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
+    require(user, Perm.PICK_DISPATCH)
+    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if order.status != SOStatus.PICKED:
+        raise ValidationError(f"{order.number} must be picked before it can be dispatched.")
+    for line in order.lines:
+        for alloc in line.allocations:
+            level = get_or_404(session, StockLevel, alloc.stock_level_id, lock=True)
+            inventory.consume_reserved(session, user, level, alloc.quantity, order.number)
+    order.status = SOStatus.DISPATCHED
+    order.dispatched_by_id = user.id
+    order.dispatched_at = utcnow()
+    session.flush()
+    audit(session, user, "dispatch", "sales_order", order.id, order.number)
+    return order
+
+
+def cancel_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
+    order = get_or_404(session, SalesOrder, order_id, lock=True)
+    if order.status == SOStatus.DRAFT:
+        require(user, Perm.CREATE_SALES_ORDERS)
+        if order.created_by_id != user.id and not user.can(Perm.APPROVE_SALES_ORDERS):
+            raise ValidationError("You can only cancel orders you created.")
+    elif order.status in (SOStatus.APPROVED, SOStatus.PICKED):
+        require(user, Perm.APPROVE_SALES_ORDERS)
+    else:
+        raise ValidationError(f"A {order.status.lower()} order cannot be cancelled.")
+    for line in order.lines:
+        for alloc in list(line.allocations):
+            level = get_or_404(session, StockLevel, alloc.stock_level_id, lock=True)
+            inventory.release(session, level, alloc.quantity)
+        line.allocations.clear()
+    order.status = SOStatus.CANCELLED
+    session.flush()
+    audit(session, user, "cancel", "sales_order", order.id, order.number)
+    return order
+
+
+def get_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
+    require(user, Perm.VIEW_SALES_ORDERS)
+    return get_or_404(session, SalesOrder, order_id)
+
+
+def decimals(session: Session) -> int:
+    return get_settings(session).currency_decimals

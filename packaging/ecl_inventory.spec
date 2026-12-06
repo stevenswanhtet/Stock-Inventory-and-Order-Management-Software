@@ -65,7 +65,7 @@ if MAC:
         bundle_identifier="com.eucalyptus.inventory",
         info_plist={
             "CFBundleDisplayName": "Eucalyptus Inventory",
-            "CFBundleShortVersionString": "1.2.0",
+            "CFBundleShortVersionString": "1.0.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },
@@ -77,7 +77,7 @@ if MAC:
         bundle_identifier="com.eucalyptus.dashboard",
         info_plist={
             "CFBundleDisplayName": "EOS Dashboard",
-            "CFBundleShortVersionString": "1.2.0",
+            "CFBundleShortVersionString": "1.0.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

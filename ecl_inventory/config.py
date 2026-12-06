@@ -19,7 +19,7 @@ from pathlib import Path
 
 APP_NAME = "EucalyptusInventory"
 APP_TITLE = "Eucalyptus Co.Ltd - Inventory & Orders"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.0.0"
 
 
 def config_dir() -> Path:

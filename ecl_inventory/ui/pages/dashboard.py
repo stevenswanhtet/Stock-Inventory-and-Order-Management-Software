@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QScrollArea, QVBoxLay
 
 from ...security import Perm
 from ...services import analytics, explore, reports
-from ..charts import (ORDINAL, SERIES, SINGLE, ChartCard, bar_chart, money_rows, pie_chart, pie_items,
-                      scale_for)
+from ..charts import ORDINAL, SERIES, SINGLE, ChartCard, bar_chart, money_rows, scale_for
+from ..widgets import Page, fmt_date, run_service
 
 PLURAL = {"salesperson": "salespeople", "product": "products", "customer": "customers"}
-from ..widgets import Page, fmt_date, run_service
+BARS = 12          # bars per ranked chart; the Table button lists everyone
 
 
 class Tile(QFrame):
@@ -264,16 +264,19 @@ class DashboardPage(Page):
             if key not in self.cards:
                 continue
             rows = [r for r in tops.get(dim, []) if r.net > 0]
-            items = pie_items([(explore.row_key(r.id), r.name, float(r.net)) for r in rows])
-            self._ids[key] = [k for k, _n, _v in items]
-            chart = pie_chart(items, font_scale=scale, fmt_full=full,
-                              on_click=self._click(dim, key)) if items else None
+            top = rows[:BARS]
+            items = list(reversed(top))           # largest at the top
+            self._ids[key] = [explore.row_key(r.id) for r in items]
+            chart, unit = bar_chart([r.name for r in items], [("Net sales", [r.net for r in items], SINGLE)],
+                                    money=True, currency=cur, horizontal=True, font_scale=scale,
+                                    fmt_full=full, on_click=self._click(dim, key)) if items else (None, "")
             total = sum((r.net for r in rows), 0)
+            shown = (f"top {BARS} of {len(rows)} {PLURAL[dim]}" if len(rows) > BARS
+                     else f"{len(rows)} {PLURAL[dim] if len(rows) != 1 else dim}")
             self.cards[key].set_chart(
-                chart, "", ["Name", f"Net sales ({cur})", "Share"],
+                chart, unit, ["Name", f"Net sales ({cur})", "Share"],
                 [[r.name, f"{r.net:,.0f}", f"{r.net / total * 100:.1f}%"] for r in rows],
-                subtitle=(f"{p.label} · share of net sales · {len(rows)} "
-                          f"{PLURAL[dim] if len(rows) != 1 else dim}") if items else p.label,
+                subtitle=f"{p.label} · {shown} · {unit}" if items else p.label,
                 clickable=bool(self.drill))
         if "ageing" in self.cards:
             cats = [n for n, _ in d.ageing]

@@ -565,18 +565,17 @@ steps(["<b>Period</b>: this month, last month, this or last quarter, this year, 
        "month before)."])
 
 h1("4.3 Overview")
-img("dash_app", 170, "Overview: headline figures, the monthly sales trend and the share of sales.")
+img("dash_app", 170, "Overview: headline figures, the monthly sales trend and sales per salesperson and product.")
 steps(["The top row shows net sales, invoices, gross margin, money owed, stock value and "
        "batches expiring soon.",
        "<b>Net sales by month</b> has one bar per calendar month, from the 1st to the last day "
        "of the month.",
-       "<b>Sales by salesperson</b>, <b>Sales by product</b> and <b>Sales by customer</b> are pie "
-       "charts showing everyone's share of sales in the chosen period. With many products or "
-       "customers, the smallest are grouped as <b>Other</b>; <b>Table</b> lists them all.",
-       "Point at any bar or slice to see the exact amount. Click <b>Table</b> on a chart to see the "
+       "<b>Sales by salesperson</b>, <b>Sales by product</b> and <b>Sales by customer</b> show a bar "
+       "for each, largest first (up to 12). <b>Table</b> lists all of them with their share of sales.",
+       "Point at any bar to see the exact amount. Click <b>Table</b> on a chart to see the "
        "numbers and export them.",
-       "<b>Click a bar or slice to see what is behind it:</b> a salesperson's slice opens that "
-       "person, a product's slice opens that product, a department colour in the monthly chart opens that "
+       "<b>Click a bar to see what is behind it:</b> a salesperson's bar opens that "
+       "person, a product's bar opens that product, a department colour in the monthly chart opens that "
        "department, and so on.",
        "Click the <b>Money owed</b> chart or figure to see which customers owe the most."])
 

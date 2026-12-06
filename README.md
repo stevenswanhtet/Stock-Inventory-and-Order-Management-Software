@@ -70,7 +70,13 @@ python -m ecl_inventory              # main app
 python -m ecl_inventory dashboard    # EOS Dashboard app
 ```
 
-With no server configured, the app uses a local SQLite file, so you can try it on one PC. In the installed app, the same sample data is offered on the first-run screen ("Fill with sample data"). Every sample login uses the password **test1234**:
+With no server configured, the app uses a local SQLite file, so you can try it on one PC. In the installed app, the same sample data is offered on the first-run screen ("Fill with sample data"). The sample data runs from April 2026 to today:
+- 15 products, 7 example customers and 7 suppliers;
+- about 150 invoices from all five warehouses;
+- around 40 purchase orders into North Dagon Main, with stock sent from there to the branch warehouses;
+- orders and purchase orders at every step, some overdue invoices, short-dated batches and low-stock items.
+
+Every sample login uses the password **test1234**:
 
 | Username | Password | Role |
 |---|---|---|

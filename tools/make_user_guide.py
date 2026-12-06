@@ -467,6 +467,9 @@ steps(["The <b>Invoice</b> column shows the invoice number of every invoiced ord
        "lines, discounts, total and balance due. From there you can open or save the PDF or "
        "record a payment."])
 img("order_invoice", 150)
+tip("Finished orders stay in the list as history with the status <b>Invoiced</b>. Payment is "
+    "tracked on the invoice: in <b>Invoices</b>, choose <b>Paid</b> in the filter to see the "
+    "invoices that are fully paid.")
 tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
     "is released.")
 
@@ -630,6 +633,13 @@ h1("5.3 Trial database (sample data)")
 p("Use a separate trial database to try out the software. Everything in it is made-up sample data "
   "(example hospitals, pharmacies and suppliers) and every screen shows the amber "
   "<b>Trial database</b> strip.")
+p("The sample data runs from April 2026 to today:")
+steps(["15 products, 7 example customers and 7 suppliers.",
+         "About 150 invoices, shipped from all five warehouses.",
+         "Around 40 purchase orders into North Dagon Main, with stock sent from there to the "
+         "branch warehouses.",
+         "Orders and purchase orders at every step, some overdue invoices, short-dated batches and "
+         "low-stock items."], bullet=True)
 steps(["Your administrator creates a second database (e.g. <i>ecl_trial</i>) with the sample data.",
        "To try things out, open <b>Database connection settings…</b> and enter the trial database name.",
        "Switch back to <i>ecl_inventory</i> afterwards. Check that the amber strip has gone."])

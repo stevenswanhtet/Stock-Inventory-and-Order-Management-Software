@@ -74,40 +74,71 @@ DEMO_STAFF = [
 ]
 
 
+TRIAL_START = dt.date(2026, 4, 1)      # sample history begins here
+
+# Products: (sku, name, generic, strength, form, pack, category, price, cost, tax %, reorder, department)
+DEMO_PRODUCTS = [
+    ("PCM500", "Paracetamol", "Paracetamol", "500 mg", "Tablet", "10 x 10 tablets", "Analgesic", 4500, 3200, 0, 150, "EUC"),
+    ("IBU400", "Ibuprofen", "Ibuprofen", "400 mg", "Tablet", "10 x 10 tablets", "Analgesic", 5600, 3900, 0, 100, "EUC"),
+    ("ORS", "Oral Rehydration Salts", "ORS", "20.5 g", "Sachet", "Box of 50 sachets", "Rehydration", 15000, 11000, 0, 40, "EUC"),
+    ("VITC", "Vitamin C", "Ascorbic acid", "1000 mg", "Effervescent", "Tube of 20", "Supplement", 3800, 2500, 5, 100, "EUC"),
+    ("ZNC20", "Zinc Sulfate", "Zinc sulfate", "20 mg", "Dispersible tablet", "10 x 10 tablets", "Supplement", 4200, 2800, 0, 60, "EUC"),
+    ("CTZ10", "Cetirizine", "Cetirizine HCl", "10 mg", "Tablet", "10 x 10 tablets", "Antihistamine", 5200, 3600, 0, 60, "EUC"),
+    ("SAN500", "Hand Sanitiser", "Ethanol 70%", "500 ml", "Gel", "Bottle", "Consumable", 7000, 4800, 5, 40, "EUC"),
+    ("AMX500", "Amoxicillin", "Amoxicillin trihydrate", "500 mg", "Capsule", "10 x 10 capsules", "Antibiotic", 12500, 9000, 0, 60, "RICO"),
+    ("AZI500", "Azithromycin", "Azithromycin dihydrate", "500 mg", "Tablet", "1 x 3 tablets", "Antibiotic", 9500, 6600, 0, 50, "RICO"),
+    ("CFX500", "Cefuroxime", "Cefuroxime axetil", "500 mg", "Tablet", "1 x 10 tablets", "Antibiotic", 18500, 13200, 0, 30, "RICO"),
+    ("MET500", "Metformin", "Metformin HCl", "500 mg", "Tablet", "10 x 10 tablets", "Antidiabetic", 8800, 6100, 0, 80, "RICO"),
+    ("AML5", "Amlodipine", "Amlodipine besylate", "5 mg", "Tablet", "3 x 10 tablets", "Cardiovascular", 6200, 4100, 0, 60, "RICO"),
+    ("LOS50", "Losartan", "Losartan potassium", "50 mg", "Tablet", "3 x 10 tablets", "Cardiovascular", 7400, 5000, 0, 60, "RICO"),
+    ("OMP20", "Omeprazole", "Omeprazole", "20 mg", "Capsule", "10 x 10 capsules", "Gastrointestinal", 6900, 4700, 0, 80, "RICO"),
+    ("SAL100", "Salbutamol Inhaler", "Salbutamol sulfate", "100 mcg", "Inhaler", "200 doses", "Respiratory", 11500, 8200, 0, 30, "RICO"),
+]
+
+# Where sales are shipped from (share of invoices) and how often each warehouse is restocked.
+DEMO_WAREHOUSE_SHARE = {"ND-MAIN": 0.42, "ND-MIN1": 0.14, "ND-MIN2": 0.12, "PTN": 0.14, "MDY": 0.18}
+
+
+def _month_starts(first: dt.date, last: dt.date) -> list[dt.date]:
+    out, d = [], first.replace(day=1)
+    while d <= last:
+        out.append(d)
+        d = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return out
+
+
 def load_demo_data(session: Session, admin: CurrentUser) -> None:
-    """Trial data set: a year of sales on made-up records, so every screen and chart has
-    content while the company tries the software. Marks the database as a trial database
-    (banner in both apps). Every sample login uses the password ``DEMO_PASSWORD``."""
+    """Trial data set: sales, purchases and stock from April 2026 to today on made-up records,
+    so every screen and chart has content while the company tries the software. Stock is
+    held in all five warehouses and sold from each of them. Marks the database as a trial
+    database (banner in both apps). Every sample login uses the password ``DEMO_PASSWORD``."""
+    import math
+    import random
+
+    from sqlalchemy import func, select
+
+    from .models import Batch, Department, Invoice, PurchaseOrder, SalesOrder, StockMovement, Warehouse
+    from .services import inventory
+
+    rng = random.Random(7)
     staff = {}
     for uname, full, role in DEMO_STAFF:
         staff[uname] = users.to_current(users.create_user(
             session, admin, username=uname, full_name=full, role=role, password=DEMO_PASSWORD,
             must_change_password=False))
-    from .models import Department, Warehouse
-    from sqlalchemy import select
     wh = {w.code: w for w in session.scalars(select(Warehouse))}
     dept = {d.code: d for d in session.scalars(select(Department))}
-    wh1, wh2, wh3 = wh["ND-MAIN"], wh["ND-MIN1"], wh["PTN"]
 
-    products = [
-        ("PCM500", "Paracetamol", "Paracetamol", "500 mg", "Tablet", "10 x 10 tablets", "Analgesic", "[Manufacturer]", 4500, 3200, 0, 100),
-        ("AMX500", "Amoxicillin", "Amoxicillin trihydrate", "500 mg", "Capsule", "10 x 10 capsules", "Antibiotic", "[Manufacturer]", 12500, 9000, 0, 50),
-        ("MET500", "Metformin", "Metformin HCl", "500 mg", "Tablet", "10 x 10 tablets", "Antidiabetic", "[Manufacturer]", 8800, 6100, 0, 60),
-        ("AML5", "Amlodipine", "Amlodipine besylate", "5 mg", "Tablet", "3 x 10 tablets", "Cardiovascular", "[Manufacturer]", 6200, 4100, 0, 40),
-        ("ORS", "Oral Rehydration Salts", "ORS", "20.5 g", "Sachet", "Box of 50 sachets", "Rehydration", "[Manufacturer]", 15000, 11000, 0, 30),
-        ("VITC", "Vitamin C", "Ascorbic acid", "1000 mg", "Effervescent", "Tube of 20", "Supplement", "[Manufacturer]", 3800, 2500, 5, 80),
-        ("CTZ10", "Cetirizine", "Cetirizine HCl", "10 mg", "Tablet", "10 x 10 tablets", "Antihistamine", "[Manufacturer]", 5200, 3600, 0, 50),
-        ("SAN500", "Hand Sanitiser", "Ethanol 70%", "500 ml", "Gel", "Bottle", "Consumable", "[Manufacturer]", 7000, 4800, 5, 20),
-    ]
-    pmap = {}
-    for sku, name, generic, strength, form, pack, cat, mfr, price, cost, tax, reorder in products:
-        p = catalog.save_product(session, admin, {
+    pmap, product_dept = {}, {}
+    for sku, name, generic, strength, form, pack, cat, price, cost, tax, reorder, d in DEMO_PRODUCTS:
+        pmap[sku] = catalog.save_product(session, admin, {
             "sku": sku, "name": name, "generic_name": generic, "strength": strength,
             "dosage_form": form, "pack_size": pack, "unit": "Box", "category": cat,
-            "manufacturer": mfr, "sell_price": price, "cost_price": cost, "tax_rate": tax,
+            "manufacturer": "[Manufacturer]", "sell_price": price, "cost_price": cost, "tax_rate": tax,
             "reorder_level": reorder, "storage_conditions": "Store below 30°C",
         })
-        pmap[sku] = p
+        product_dept[sku] = d
+    cost_of = {r[0]: r[8] for r in DEMO_PRODUCTS}
 
     suppliers = [
         ("AUS", "Austere Pharmaceuticals", "India"),
@@ -123,125 +154,248 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         smap[code] = catalog.save_supplier(session, admin, {
             "code": code, "name": name, "contact_person": "[Contact name]", "phone": "[Phone]",
             "email": f"orders@{code.lower()}.example", "address": f"[Supplier address]\n{country}"})
-    sup1, sup2 = smap["AUS"], smap["ZHC"]
+    # Who supplies what (each product has one usual supplier)
+    supplier_of = {"PCM500": "AUS", "IBU400": "AUS", "CTZ10": "AUS", "ORS": "ZHC", "VITC": "CSP",
+                   "ZNC20": "CSP", "SAN500": "ZHC", "AMX500": "PBS", "AZI500": "PBS", "CFX500": "SCI",
+                   "MET500": "REX", "AML5": "RBH", "LOS50": "RBH", "OMP20": "SCI", "SAL100": "REX"}
 
     # Example customers for the trial (not real records: addresses and contacts are placeholders)
     custs = [
-        ("C001", "Asia Royal Hospital", "Hospital", "Yangon", 45),
-        ("C002", "Aung Yadanar Hospital", "Hospital", "Yangon", 45),
-        ("C003", "Shwe Ohh Pharmacy", "Pharmacy", "Yangon", 30),
-        ("C004", "Sakura Hospital", "Hospital", "Yangon", 45),
-        ("C005", "Ar Yu International Hospital", "Hospital", "Yangon", 30),
-        ("C006", "Grand Hantha International Hospital", "Hospital", "Yangon", 45),
-        ("C007", "Victoria Hospital", "Hospital", "Yangon", 30),
+        ("C001", "Asia Royal Hospital", "Hospital", "Yangon", 45, 1.4),
+        ("C002", "Aung Yadanar Hospital", "Hospital", "Yangon", 45, 0.9),
+        ("C003", "Shwe Ohh Pharmacy", "Pharmacy", "Yangon", 30, 1.2),
+        ("C004", "Sakura Hospital", "Hospital", "Yangon", 45, 1.0),
+        ("C005", "Ar Yu International Hospital", "Hospital", "Yangon", 30, 1.1),
+        ("C006", "Grand Hantha International Hospital", "Hospital", "Yangon", 45, 0.8),
+        ("C007", "Victoria Hospital", "Hospital", "Yangon", 30, 0.7),
     ]
     cmap = {}
-    for i, (code, name, ctype, city, terms) in enumerate(custs, start=1):
+    for i, (code, name, ctype, city, terms, _w) in enumerate(custs, start=1):
         cmap[code] = catalog.save_customer(session, admin, {
             "code": code, "name": name, "customer_type": ctype, "contact_person": "[Contact name]",
             "phone": f"+95 9 000 000 {i:03d}", "billing_address": f"[Street address]\n{city}",
             "payment_terms_days": terms, "email": f"accounts@{code.lower()}.example",
         })
+    cust_codes = [c[0] for c in custs]
+    cust_weights = [c[5] for c in custs]
 
     t = today()
-    # Purchase orders -> received stock with batches/expiry (enough for a year of sales)
-    po1 = purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=wh1.id, lines=[
-        purchasing.POLineInput(pmap["PCM500"].id, 3000, 3200),
-        purchasing.POLineInput(pmap["AMX500"].id, 1500, 9000),
-        purchasing.POLineInput(pmap["CTZ10"].id, 1500, 3600),
-    ], supplier_ref="AUS-INV-0001")
-    purchasing.approve_purchase_order(session, admin, po1.id)
-    l = {ln.product_id: ln.id for ln in po1.lines}
-    purchasing.receive_purchase_order(session, admin, po1.id, [
-        purchasing.ReceiptInput(l[pmap["PCM500"].id], 400, "PCM2401", t + dt.timedelta(days=60)),
-        purchasing.ReceiptInput(l[pmap["PCM500"].id], 2600, "PCM2409", t + dt.timedelta(days=540)),
-        purchasing.ReceiptInput(l[pmap["AMX500"].id], 1500, "AMX2405", t + dt.timedelta(days=400)),
-        purchasing.ReceiptInput(l[pmap["CTZ10"].id], 1500, "CTZ2402", t + dt.timedelta(days=75)),
-    ])
-    po2 = purchasing.save_purchase_order(session, admin, supplier_id=sup2.id, warehouse_id=wh1.id, lines=[
-        purchasing.POLineInput(pmap["MET500"].id, 2000, 6100),
-        purchasing.POLineInput(pmap["AML5"].id, 1500, 4100),
-        purchasing.POLineInput(pmap["ORS"].id, 800, 11000),
-        purchasing.POLineInput(pmap["VITC"].id, 1000, 2500),
-        purchasing.POLineInput(pmap["SAN500"].id, 600, 4800),
-    ])
-    purchasing.approve_purchase_order(session, admin, po2.id)
-    l = {ln.product_id: ln.id for ln in po2.lines}
-    purchasing.receive_purchase_order(session, admin, po2.id, [
-        purchasing.ReceiptInput(l[pmap["MET500"].id], 2000, "MET2311", t + dt.timedelta(days=700)),
-        purchasing.ReceiptInput(l[pmap["AML5"].id], 1200, "AML2404", t + dt.timedelta(days=300)),
-        purchasing.ReceiptInput(l[pmap["ORS"].id], 800, "ORS2403", t + dt.timedelta(days=200)),
-        purchasing.ReceiptInput(l[pmap["SAN500"].id], 600, "SAN2406", t + dt.timedelta(days=500)),
-        purchasing.ReceiptInput(l[pmap["VITC"].id], 600, "VTC2407", t + dt.timedelta(days=330)),
-    ])  # rest of VITC and AML outstanding -> partially received
-    purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=wh["MDY"].id, lines=[
-        purchasing.POLineInput(pmap["PCM500"].id, 200, 3200),
-        purchasing.POLineInput(pmap["SAN500"].id, 50, 4800),
-    ], expected_date=t + dt.timedelta(days=14))  # left as draft for the manager to approve
+    first = TRIAL_START if t >= TRIAL_START + dt.timedelta(days=60) else t - dt.timedelta(days=240)
+    months = _month_starts(first, t)
 
-    # Spread stock across the other warehouses
-    from .services import inventory
-    for batch, dest, qty in [("PCM2409", wh2, 300), ("PCM2409", wh3, 200), ("MET2311", wh["MDY"], 250),
-                             ("AMX2405", wh["ND-MIN2"], 150)]:
-        lvl = next(r for r in inventory.list_stock(session, admin, search=batch)
-                   if r.warehouse_id == wh1.id)
-        inventory.transfer_stock(session, admin, lvl.stock_level_id, dest.id, qty, "Stock distribution")
-
-    # A year of invoiced sales, spread over calendar months (1st to month end) up to today.
-    # Each department's reps sell that department's products, to every customer, and every
-    # rep has sales in the current month so the dashboard is full from day one.
-    import random
-    rng = random.Random(7)
-    product_dept = {"PCM500": "EUC", "AMX500": "RICO", "MET500": "RICO", "AML5": "RICO",
-                    "ORS": "EUC", "VITC": "EUC", "CTZ10": "EUC", "SAN500": "EUC"}
+    # --- plan the sales first, so purchases can be sized to cover them ------------------------
     reps = {"RICO": ["rico1", "rico2"], "EUC": ["euc1", "euc2"]}
     weight = {"rico1": 1.3, "rico2": 0.8, "euc1": 1.1, "euc2": 0.7}
-    customers = list(cmap)
-    reasons = ["Prompt / cash payment", "Bulk / volume order", "Contract price (hospital / tender)"]
-    sales_plan = []
-    for months_ago in range(11, -1, -1):
-        y, m = divmod(t.year * 12 + t.month - 1 - months_ago, 12)
-        first = dt.date(y, m + 1, 1)
-        last = t if months_ago == 0 else (dt.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1)
-                                          - dt.timedelta(days=1))
-        for sp in ("rico1", "rico2", "euc1", "euc2"):
-            for _ in range(2 if months_ago == 0 else rng.randint(1, 3)):
-                day = first + dt.timedelta(days=rng.randint(0, (last - first).days))
-                sales_plan.append((day, sp, months_ago))
-    sales_plan.sort()
-    for n, (day, sp, months_ago) in enumerate(sales_plan):
-        d = "RICO" if sp.startswith("rico") else "EUC"
-        skus = [k for k, v in product_dept.items() if v == d]
-        picks = rng.sample(skus, k=min(len(skus), rng.randint(1, 3)))
-        extra = rng.random() < 0.15
-        inv = invoicing.quick_invoice(
-            session, staff[sp], department_id=dept[d].id, warehouse_id=wh1.id,
-            customer_id=cmap[customers[n % len(customers)]].id, issue_date=day,
-            lines=[sales.SOLineInput(pmap[k].id, max(1, int(rng.randint(5, 30) * weight[sp])),
-                                     rng.choice([0, 0, 0, 5])) for k in picks],
-            extra_discount_type="pct" if extra else "", extra_discount_value=2 if extra else 0,
-            discount_reason=rng.choice(reasons) if extra else "")
-        if months_ago >= 2 or rng.random() < 0.3:
-            invoicing.record_payment(session, admin, inv.id, amount=inv.total,
-                                     payment_date=min(t, day + dt.timedelta(days=20)),
-                                     method="Bank transfer", reference=f"BANK-{inv.id:05d}")
-        elif rng.random() < 0.5:
-            invoicing.record_payment(session, admin, inv.id, amount=inv.total / 2,
-                                     payment_date=t, method="Cash")
+    wh_codes = list(DEMO_WAREHOUSE_SHARE)
+    wh_weights = list(DEMO_WAREHOUSE_SHARE.values())
+    plan: dict[dt.date, list] = {m: [] for m in months}
+    for mi, m in enumerate(months):
+        last = min(t, _month_starts(m, m + dt.timedelta(days=40))[-1] - dt.timedelta(days=1))
+        growth = 1 + 0.04 * mi                                   # the business grows a little
+        current = m == months[-1]
+        for d, sps in reps.items():
+            skus = [k for k, v in product_dept.items() if v == d]
+            for sp in sps:
+                n = (max(2, round((last - m).days / 7)) if current
+                     else rng.randint(3, 6))
+                for _ in range(n):
+                    day = m + dt.timedelta(days=rng.randint(0, (last - m).days))
+                    picks = rng.sample(skus, k=rng.randint(1, 4))
+                    lines = [(k, max(2, int(rng.randint(4, 30) * weight[sp] * growth)),
+                              rng.choice([0, 0, 0, 0, 5, 10])) for k in picks]
+                    plan[m].append((day, sp, d, rng.choices(cust_codes, cust_weights)[0],
+                                    rng.choices(wh_codes, wh_weights)[0], lines))
+        plan[m].sort(key=lambda r: (r[0], r[1]))
+
+    def demand(ms: list[dt.date], code: str) -> dict[str, int]:
+        need: dict[str, int] = {}
+        for m in ms:
+            for _day, _sp, _d, _c, w, lines in plan.get(m, []):
+                if w == code:
+                    for k, q, _disc in lines:
+                        need[k] = need.get(k, 0) + q
+        return need
+
+    # --- purchases + sales, month by month -----------------------------------------------------
+    po_dates: dict[int, tuple[dt.date, dt.date | None]] = {}     # po id -> (ordered, received)
+    batch_seq: dict[str, int] = {}
+
+    def batch_no(sku: str, on: dt.date) -> str:
+        batch_seq[sku] = batch_seq.get(sku, 0) + 1
+        return f"{sku[:3]}{on:%y%m}{batch_seq[sku]:02d}"
+
+    def purchase(sup: str, need: dict[str, int], ordered: dt.date, received: dt.date) -> None:
+        """A purchase order to the main warehouse, received in full on ``received``."""
+        items = [(k, int(math.ceil(q / 10.0)) * 10) for k, q in sorted(need.items()) if q > 0]
+        if not items:
+            return
+        po = purchasing.save_purchase_order(
+            session, admin, supplier_id=smap[sup].id, warehouse_id=wh["ND-MAIN"].id,
+            lines=[purchasing.POLineInput(pmap[k].id, q, cost_of[k]) for k, q in items],
+            expected_date=ordered + dt.timedelta(days=10),
+            supplier_ref=f"{sup}-INV-{ordered:%y%m}{len(po_dates) + 1:02d}")
+        purchasing.approve_purchase_order(session, admin, po.id)
+        po_dates[po.id] = (ordered, received)
+        ln = {x.product_id: x.id for x in po.lines}
+        purchasing.receive_purchase_order(session, admin, po.id, [
+            purchasing.ReceiptInput(
+                ln[pmap[k].id], q, batch_no(k, received),
+                max(received + dt.timedelta(days=30 * rng.randint(15, 30)), t + dt.timedelta(days=150)),
+                received - dt.timedelta(days=rng.randint(30, 120)))
+            for k, q in items])
+
+    def send(code: str, need: dict[str, int], on: dt.date) -> None:
+        """Transfer stock from the main warehouse to a branch, oldest expiry first."""
+        before = session.scalar(select(func.max(StockMovement.id))) or 0
+        for k, q in sorted(need.items()):
+            left = int(math.ceil(q * 1.5 / 10.0)) * 10 + 20
+            for r in sorted(inventory.list_stock(session, admin, warehouse_id=wh["ND-MAIN"].id,
+                                                 product_id=pmap[k].id), key=lambda r: r.expiry_date):
+                n = min(left, r.quantity - r.reserved)
+                if n > 0:
+                    inventory.transfer_stock(session, admin, r.stock_level_id, wh[code].id, n,
+                                             "Monthly stock distribution")
+                    left -= n
+                if left <= 0:
+                    break
+        when = dt.datetime.combine(on, dt.time(15, 0))
+        for mv in session.scalars(select(StockMovement).where(StockMovement.id > before)):
+            mv.timestamp = when
+
+    # The main warehouse buys from each supplier every second month (two months' need for the
+    # whole company, plus a margin); branches are stocked by transfer from the main warehouse.
+    sup_codes = [c for c, _n, _c in suppliers]
+    branches = [c for c in wh_codes if c != "ND-MAIN"]
+    reasons = ["Prompt / cash payment", "Bulk / volume order", "Contract price (hospital / tender)",
+               "Loyal customer"]
+    invoices: list[tuple[int, dt.date, int]] = []
+    for mi, m in enumerate(months):
+        ordered = m - dt.timedelta(days=12 if mi == 0 else 6)
+        total: dict[str, float] = {}
+        for mm in months[mi:mi + 2]:                     # what leaves the main warehouse
+            for code in wh_codes:
+                for k, q in demand([mm], code).items():
+                    out = q * 1.5 if code == "ND-MAIN" else math.ceil(q * 1.5 / 10.0) * 10 + 20
+                    total[k] = total.get(k, 0) + out
+        for si, sup in enumerate(sup_codes):
+            if mi == 0 or (si + mi) % 2 == 0:
+                need = {k: q * (1.3 if mi == 0 else 1.1) + 40 for k, q in total.items()
+                        if supplier_of[k] == sup}
+                purchase(sup, need, ordered, ordered + dt.timedelta(days=rng.randint(3, 6)))
+        for code in branches:
+            send(code, demand([m], code), m - dt.timedelta(days=1))
+        for day, sp, d, cust, code, lines in plan[m]:
+            extra = rng.random() < 0.15
+            inv = invoicing.quick_invoice(
+                session, staff[sp], department_id=dept[d].id, warehouse_id=wh[code].id,
+                customer_id=cmap[cust].id, issue_date=day,
+                lines=[sales.SOLineInput(pmap[k].id, q, disc) for k, q, disc in lines],
+                extra_discount_type="pct" if extra else "", extra_discount_value=2 if extra else 0,
+                discount_reason=rng.choice(reasons) if extra else "")
+            invoices.append((inv.id, day, len(months) - 1 - mi))
+
+    # Payments: older invoices are mostly paid (a few left overdue), recent ones partly.
+    for inv_id, day, months_ago in invoices:
+        inv = session.get(Invoice, inv_id)
+        r = rng.random()
+        if months_ago >= 2 and r < 0.95 or months_ago == 1 and r < 0.45 or months_ago == 0 and r < 0.15:
+            invoicing.record_payment(session, admin, inv_id, amount=inv.total,
+                                     payment_date=min(t, day + dt.timedelta(days=rng.randint(7, 40))),
+                                     method=rng.choice(["Bank transfer", "Bank transfer", "Cheque", "Cash"]),
+                                     reference=f"BANK-{inv_id:05d}")
+        elif months_ago >= 1 and r < 0.97:
+            invoicing.record_payment(session, admin, inv_id, amount=(inv.total / 2).quantize(Decimal("1")),
+                                     payment_date=min(t, day + dt.timedelta(days=25)), method="Cash")
+
+    # Short-dated lots bought at a discount: they show in the "expiring soon" lists.
+    for code, sku, qty, days in [("ND-MAIN", "PCM500", 120, 45), ("ND-MIN1", "CTZ10", 80, 70),
+                                 ("MDY", "VITC", 150, 85), ("PTN", "ORS", 40, 30)]:
+        po = purchasing.save_purchase_order(
+            session, admin, supplier_id=smap[supplier_of[sku]].id, warehouse_id=wh[code].id,
+            lines=[purchasing.POLineInput(pmap[sku].id, qty, int(cost_of[sku] * 0.6))],
+            supplier_ref=f"{supplier_of[sku]}-SHORT-{sku}", notes="Short-dated stock at a discount")
+        purchasing.approve_purchase_order(session, admin, po.id)
+        purchasing.receive_purchase_order(session, admin, po.id, [purchasing.ReceiptInput(
+            po.lines[0].id, qty, batch_no(sku, t), t + dt.timedelta(days=days))])
+        po_dates[po.id] = (t - dt.timedelta(days=5), t - dt.timedelta(days=3))
+
+    # Purchase orders still in progress
+    partial = purchasing.save_purchase_order(            # partly received
+        session, admin, supplier_id=smap["PBS"].id, warehouse_id=wh["ND-MAIN"].id, lines=[
+            purchasing.POLineInput(pmap["AMX500"].id, 400, 9000),
+            purchasing.POLineInput(pmap["AZI500"].id, 300, 6600)],
+        expected_date=t + dt.timedelta(days=7), supplier_ref="PBS-INV-PART")
+    purchasing.approve_purchase_order(session, admin, partial.id)
+    purchasing.receive_purchase_order(session, admin, partial.id, [purchasing.ReceiptInput(
+        partial.lines[0].id, 250, batch_no("AMX500", t), t + dt.timedelta(days=720))])
+    po_dates[partial.id] = (t - dt.timedelta(days=4), t - dt.timedelta(days=1))
+    for sup, code, items, days in [("REX", "MDY", [("MET500", 300), ("SAL100", 60)], 10),
+                                   ("SCI", "PTN", [("OMP20", 200), ("CFX500", 80)], 14)]:
+        po = purchasing.save_purchase_order(             # approved, waiting for delivery
+            session, admin, supplier_id=smap[sup].id, warehouse_id=wh[code].id,
+            lines=[purchasing.POLineInput(pmap[k].id, q, cost_of[k]) for k, q in items],
+            expected_date=t + dt.timedelta(days=days))
+        purchasing.approve_purchase_order(session, admin, po.id)
+        po_dates[po.id] = (t - dt.timedelta(days=2), None)
+    po = purchasing.save_purchase_order(                 # draft for the manager to approve
+        session, admin, supplier_id=smap["AUS"].id, warehouse_id=wh["ND-MIN2"].id, lines=[
+            purchasing.POLineInput(pmap["PCM500"].id, 200, 3200),
+            purchasing.POLineInput(pmap["IBU400"].id, 150, 3900),
+            purchasing.POLineInput(pmap["SAN500"].id, 50, 4800)],
+        expected_date=t + dt.timedelta(days=14))
+    po_dates[po.id] = (t, None)
+    po = purchasing.save_purchase_order(                 # cancelled
+        session, admin, supplier_id=smap["RBH"].id, warehouse_id=wh["PTN"].id,
+        lines=[purchasing.POLineInput(pmap["LOS50"].id, 100, 5000)],
+        notes="Cancelled: supplier could not deliver in time")
+    purchasing.approve_purchase_order(session, admin, po.id)
+    purchasing.cancel_purchase_order(session, admin, po.id)
+    po_dates[po.id] = (t, None)
 
     # Orders in each workflow state
-    def order(cust, lines, ref="", sp="euc1", d="EUC"):
-        return sales.save_order(session, staff[sp], customer_id=cmap[cust].id, warehouse_id=wh1.id,
+    def order(cust, lines, ref="", sp="euc1", d="EUC", code="ND-MAIN"):
+        return sales.save_order(session, staff[sp], customer_id=cmap[cust].id, warehouse_id=wh[code].id,
                                 lines=[sales.SOLineInput(pmap[k].id, q, disc) for k, q, disc in lines],
                                 customer_ref=ref, department_id=dept[d].id)
 
-    o2 = order("C001", [("CTZ10", 20, 0), ("PCM500", 15, 0)], "PO-0458")
-    sales.approve_order(session, staff["manager"], o2.id)
-    sales.mark_picked(session, staff["warehouse"], o2.id)
-    sales.dispatch(session, staff["warehouse"], o2.id)          # ready to invoice
-    o3 = order("C003", [("AMX500", 30, 0), ("MET500", 5, 0)], sp="rico1", d="RICO")
-    sales.approve_order(session, staff["manager"], o3.id)        # waiting to be picked
+    o = order("C001", [("CTZ10", 20, 0), ("PCM500", 15, 0)], "PO-0458")
+    sales.approve_order(session, staff["manager"], o.id)
+    sales.mark_picked(session, staff["warehouse"], o.id)
+    sales.dispatch(session, staff["warehouse"], o.id)            # ready to invoice
+    o = order("C005", [("ORS", 10, 0), ("ZNC20", 25, 0)], code="MDY", sp="euc2")
+    sales.approve_order(session, staff["manager"], o.id)
+    sales.mark_picked(session, staff["warehouse"], o.id)         # ready to dispatch
+    o = order("C003", [("AMX500", 30, 0), ("MET500", 5, 0)], sp="rico1", d="RICO")
+    sales.approve_order(session, staff["manager"], o.id)         # waiting to be picked
+    order("C004", [("LOS50", 12, 0), ("AML5", 18, 0)], "SAK-1122", sp="rico1", d="RICO", code="PTN")  # draft
     order("C001", [("AMX500", 25, 0), ("MET500", 20, 2.5)], "PO-0461", sp="rico2", d="RICO")  # draft
+
+    # Back-date the records so the history reads naturally.
+    for po_id, (ordered, received) in po_dates.items():
+        po = session.get(PurchaseOrder, po_id)
+        po.order_date = ordered
+        po.created_at = dt.datetime.combine(ordered, dt.time(9, 30))
+        if po.approved_at:
+            po.approved_at = dt.datetime.combine(ordered, dt.time(14, 0))
+        if received:
+            when = dt.datetime.combine(received, dt.time(11, 0))
+            for mv in session.scalars(select(StockMovement).where(StockMovement.reference == po.number)):
+                mv.timestamp = when
+                session.get(Batch, mv.batch_id).created_at = when
+    for inv_id, day, _ago in invoices:
+        inv = session.get(Invoice, inv_id)
+        so = session.get(SalesOrder, inv.order_id)
+        so.order_date = day
+        when = dt.datetime.combine(day, dt.time(10, 0))
+        for mv in session.scalars(select(StockMovement).where(
+                StockMovement.reference.in_([so.number, inv.number]))):
+            mv.timestamp = when
+
+    # Two products have run low, so the reorder alerts have something to show.
+    for sku in ("CFX500", "SAL100"):
+        on_hand = sum(r.quantity for r in inventory.list_stock(session, admin, product_id=pmap[sku].id))
+        pmap[sku].reorder_level = int(math.ceil((on_hand + 25) / 10.0)) * 10
+
     settings = get_settings(session)
     settings.default_tax_rate = Decimal(0)
     settings.training_mode = True

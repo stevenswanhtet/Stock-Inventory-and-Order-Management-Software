@@ -111,7 +111,11 @@ dialog("opening_stock", P["Stock"].opening)
 go("Purchase Orders")
 shot(w, "purchase_orders")
 dialog("po_form", lambda: P["Purchase Orders"]._edit(None))
-P["Purchase Orders"].table.select_id(2)                       # partly received PO
+with db.session_scope() as s:
+    from sqlalchemy import select
+    from ecl_inventory.models import PurchaseOrder
+    partial_po = s.scalar(select(PurchaseOrder.id).where(PurchaseOrder.status == "PARTIALLY RECEIVED"))
+P["Purchase Orders"].table.select_id(partial_po)              # partly received PO
 dialog("receive", P["Purchase Orders"]._receive)
 go("Customer Orders")
 shot(w, "orders")
@@ -121,11 +125,12 @@ with db.session_scope() as s:
     last_order = s.scalar(select(func.max(SalesOrder.id)))      # the sample draft order
     first_invoiced = s.scalar(select(func.min(SalesOrder.id)))
     dispatched = s.scalar(select(SalesOrder.id).where(SalesOrder.status == "DISPATCHED"))
+    approved = s.scalar(select(SalesOrder.id).where(SalesOrder.status == "APPROVED"))
 draft = SalesOrderDialog(P["Customer Orders"], last_order)
 draft.show()
 shot(draft, "order_form")
 draft.close()
-dialog("picklist", lambda: P["Customer Orders"]._view(last_order - 1))
+dialog("picklist", lambda: P["Customer Orders"]._view(approved))
 P["Customer Orders"].table.select_id(first_invoiced)
 dialog("order_invoice", P["Customer Orders"]._invoice)
 P["Customer Orders"].table.select_id(dispatched)

@@ -24,7 +24,7 @@ BORDER = "#DFE6E2"
 SURFACE = "#F5F7F6"
 
 QSS = f"""
-* {{ font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 10pt; color: #1F2A24; }}
+* {{ font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 11pt; color: #1F2A24; }}
 QMainWindow, QDialog {{ background: {SURFACE}; }}
 QToolTip {{ background: #1F2A24; color: white; border: none; padding: 5px 8px; border-radius: 4px; }}
 
@@ -34,14 +34,12 @@ QToolTip {{ background: #1F2A24; color: white; border: none; padding: 5px 8px; b
 #Sidebar QListWidget::item {{ color: #D5E5DB; padding: 7px 18px; margin: 1px 10px; border-radius: 6px; }}
 #Sidebar QListWidget::item:selected {{ background: rgba(255,255,255,0.14); color: white; }}
 #Sidebar QListWidget::item:hover:!selected {{ background: rgba(255,255,255,0.06); }}
-#Sidebar QListWidget::item:disabled {{ color: #7FA690; padding: 14px 18px 3px 18px; font-size: 8pt;
-    font-weight: 600; background: transparent; }}
-#SidebarTitle {{ color: white; font-size: 12pt; font-weight: 600; }}
-#SidebarSub {{ color: #A9C7B6; font-size: 8.5pt; }}
+#SidebarTitle {{ color: white; font-size: 13pt; font-weight: 600; }}
+#SidebarSub {{ color: #A9C7B6; font-size: 9.5pt; }}
 
 /* Top bar */
 #TopBar {{ background: white; border-bottom: 1px solid {BORDER}; }}
-#PageTitle {{ font-size: 15pt; font-weight: 600; color: {BRAND_DARK}; }}
+#PageTitle {{ font-size: 16pt; font-weight: 600; color: {BRAND_DARK}; }}
 #UserLabel {{ color: {MUTED}; }}
 QPushButton#TopButton, QToolButton#TopButton {{ background: transparent; border: 1px solid transparent;
     border-radius: 6px; padding: 6px 12px; color: #33433A; }}
@@ -120,12 +118,12 @@ QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; p
     background: white; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {BRAND}; font-weight: 600; }}
 #Card {{ background: white; border: 1px solid {BORDER}; border-radius: 10px; }}
-#CardValue {{ font-size: 19pt; font-weight: 600; color: {BRAND_DARK}; }}
-#CardLabel {{ color: {MUTED}; font-size: 9pt; }}
-#Hint {{ color: {MUTED}; font-size: 9pt; }}
+#CardValue {{ font-size: 20pt; font-weight: 600; color: {BRAND_DARK}; }}
+#CardLabel {{ color: {MUTED}; font-size: 10pt; }}
+#Hint {{ color: {MUTED}; font-size: 10pt; }}
 #ErrorLabel {{ color: #B91C1C; }}
-QStatusBar {{ background: white; color: {MUTED}; border-top: 1px solid {BORDER}; font-size: 8.5pt; }}
-QStatusBar QLabel {{ color: {MUTED}; font-size: 8.5pt; }}
+QStatusBar {{ background: white; color: {MUTED}; border-top: 1px solid {BORDER}; font-size: 9.5pt; }}
+QStatusBar QLabel {{ color: {MUTED}; font-size: 9.5pt; }}
 QSplitter::handle {{ background: transparent; }}
 QScrollArea {{ background: transparent; border: none; }}
 #DashContent {{ background: {SURFACE}; }}

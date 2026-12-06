@@ -199,7 +199,8 @@ table([
               "(North Dagon Main, North Dagon Minor 1 and 2, Pathein, Mandalay)."],
     ["Selling", "Customer orders (approve, pick, dispatch, invoice) or a quick New invoice form. "
                 "Stock is always taken from the batch that expires first."],
-    ["Invoices", "Professional PDF invoices issued by EOS Distribution, with payment tracking."],
+    ["Invoices", "Professional PDF invoices issued by EOS Distribution, with discounts and "
+                 "payment tracking."],
     ["Departments", "Every sale belongs to Ri and Co or Eucalyptus, for reporting."],
     ["Buying", "Purchase orders to suppliers, and receiving goods into stock."],
     ["EOS Dashboard", "A separate app for Managers and Admins: charts for meetings, and details "
@@ -215,6 +216,7 @@ table([
     ["Products, warehouses, departments, suppliers", "Yes", "Yes", "View", "View"],
     ["Customers", "Yes", "Yes", "Yes", ""],
     ["Create customer orders and invoices", "Yes", "Yes", "Yes", ""],
+    ["Give discounts", "Any", "Any", "Up to the limit", ""],
     ["Approve orders and purchase orders", "Yes", "Yes", "", ""],
     ["Pick, dispatch, receive goods, adjust and move stock", "Yes", "Yes", "", "Yes"],
     ["Record payments", "Yes", "Yes", "Yes", ""],
@@ -256,8 +258,14 @@ img("signin", 75)
 
 h1("1.6 Finding your way around")
 img("main", 170, "The main window: menu on the left, the chosen screen on the right.")
+img("sidebar_folded", 40, "Records and Administration folded away.")
 steps(["The <b>menu on the left</b> lists the screens your role can use, grouped into Sales, Stock, "
        "Records, Reports and Administration.",
+       "Click a group heading (for example <b>RECORDS</b>) to fold its screens away; click it again "
+       "to open it. The small arrow shows whether the group is open.",
+       "Click the <b>menu button</b> (three lines, top left) or press <b>Ctrl+M</b> to hide the whole "
+       "menu and give the screen more room. Click it again to bring the menu back. The app "
+       "remembers your choice.",
        "At the top right: <b>Help</b> opens this guide (or press <b>F1</b>), <b>Refresh</b> reloads the "
        "screen, and <b>your name</b> has Change password and Log out.",
        "Every list has a <b>search box</b>. Click a column heading to sort by it.",
@@ -265,8 +273,8 @@ steps(["The <b>menu on the left</b> lists the screens your role can use, grouped
        "Lists refresh by themselves every minute. Press <b>F5</b> (or click <b>Refresh</b>) "
        "to see other people's changes immediately.",
        "<b>Export CSV</b> saves the list for Excel."], bullet=True)
-tip("An amber strip saying <b>TRAINING DATABASE</b> means you are in the practice copy. Nothing you "
-    "do there affects real records.")
+tip("An amber strip saying <b>Trial database</b> means you are in the sample-data copy for trying out "
+    "the software. Nothing you do there affects real records.")
 
 # ---------------------------------------------------------------------------------- Part 2
 part("Part 2 · First-time setup (Administrator)")
@@ -300,8 +308,8 @@ p("For the live system your IT person or the administrator creates a cloud datab
 p("To try the system on one computer first, simply open the app without connecting to a server. "
   "The <b>First-time setup</b> window appears:")
 steps(["Enter a <b>Username</b> (e.g. <i>admin</i>), your <b>Full name</b> and a password twice.",
-       "To practise with sample records, tick <b>Fill with training data</b>. Leave it unticked for "
-       "a real, empty database.",
+       "To try the software with sample records, tick <b>Fill with sample data</b> (the password "
+       "boxes fill in with <i>test1234</i>). Leave it unticked for a real, empty database.",
        "Click <b>Create database &amp; admin</b>, then sign in."])
 img("firstrun", 100)
 
@@ -317,6 +325,9 @@ steps(["Click <b>Company Settings</b> in the menu.",
        "(stock expiring within this many days is shown in amber), <b>Minimum shelf life to sell "
        "(days)</b> (batches closer to expiry than this are never given to customers) and "
        "<b>Default tax rate for new products</b>.",
+       "<b>Most discount Sales staff can give (%)</b>: the largest total discount (line and extra "
+       "discounts together) a salesperson can put on one order or invoice. Managers and Admins "
+       "have no limit. 100 means no limit.",
        "Click <b>Upload logo…</b> and choose the EOS Distribution logo file.",
        "Click <b>Save settings</b>."])
 img("settings", 170)
@@ -432,6 +443,7 @@ steps(["Click <b>Customer Orders</b>, then <b>New order</b>.",
        "Choose the <b>Department</b>, <b>Customer</b> and <b>Ship from warehouse</b>.",
        "<b>Salesperson</b> is you. Managers can choose another salesperson.",
        "Add the products. <b>Available</b> shows sellable stock; it turns red if you order more.",
+       "If agreed with the customer, add a discount (see 3.5 Discounts).",
        "Click <b>Save as draft</b>."])
 img("order_form", 165)
 h2("Step 2: approve (Manager)")
@@ -445,7 +457,16 @@ steps(["Select the order and click <b>View / pick list</b>. It shows exactly whi
 img("picklist", 165)
 h2("Step 4: invoice (Sales or Manager)")
 steps(["Select the dispatched order and click <b>Create invoice</b>.",
-       "Answer <b>Yes</b> to open the PDF to print or send."])
+       "Check the <b>Invoice date</b>. If a discount was agreed when invoicing (for example for "
+       "prompt payment), enter it under <b>Extra discount</b>. The total updates as you type.",
+       "Click <b>Create invoice</b>, then <b>Yes</b> to open the PDF to print or send."])
+img("create_invoice", 120)
+h2("See the invoice of an order")
+steps(["The <b>Invoice</b> column shows the invoice number of every invoiced order.",
+       "Select an invoiced order and click <b>View invoice</b>: the invoice opens on screen with its "
+       "lines, discounts, total and balance due. From there you can open or save the PDF or "
+       "record a payment."])
+img("order_invoice", 150)
 tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
     "is released.")
 
@@ -458,15 +479,40 @@ steps(["Click <b>Invoices</b>, then <b>New invoice…</b>.",
        "invoice if needed.",
        "Check <b>Ship from warehouse</b>, <b>Salesperson</b> and <b>Invoice date</b>.",
        "Add the products and quantities. Check the total at the bottom right.",
+       "If agreed, add a discount (see 3.5 Discounts).",
        "Click <b>Issue invoice</b>, then <b>Yes</b> to confirm.",
        "Click <b>Yes</b> to open the PDF."])
 img("new_invoice", 165)
 note("If there is not enough stock for any line, the invoice is not created and nothing changes. "
      "Reduce the quantity or choose another warehouse.")
 
-h1("3.5 Invoices and payments")
+h1("3.5 Discounts")
+p("Discounts can be given in three ways, alone or together. Every discount is shown on the invoice, "
+  "and sales figures and the EOS Dashboard always count sales after discounts.")
+table([
+    ["Discount", "How", "Example"],
+    ["On one product", "Type a percentage in <b>Disc %</b> on that line.",
+     "5% off Paracetamol for a large quantity."],
+    ["Free goods (bonus)", "Add the bonus quantity as its own line with <b>Disc %</b> 100. It is "
+     "printed as <b>FOC</b> (free of charge) and the stock is still deducted.",
+     "Buy 10 boxes, get 1 free."],
+    ["On the whole order or invoice", "Under <b>Extra discount</b> choose <b>Percentage off the "
+     "total</b> or <b>Fixed amount off</b>, enter the value and choose or type a <b>Reason</b>.",
+     "2% for paying in cash; 5,000 MMK to round off the total."],
+], [38, 82, 50])
+steps(["The reason (prompt payment, bulk order, promotion, hospital contract, short-expiry stock, "
+       "loyal customer, goodwill, rounding off, or your own words) is printed on the invoice next "
+       "to the discount.",
+       "The whole-order discount is shared across the lines in proportion to their value, so tax "
+       "is still worked out correctly on each line.",
+       "A discount can also be agreed at the last moment, when a dispatched order is invoiced.",
+       "Sales staff can give discounts up to the limit set in <b>Company Settings</b>. For more, "
+       "ask a manager to enter the order or invoice."], bullet=True)
+
+h1("3.6 Invoices and payments")
 steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid, Overdue or Paid.",
        "<b>My sales only</b> (ticked for Sales staff) shows your own invoices. Untick it to see all.",
+       "To look at an invoice on screen, select it and click <b>View</b>.",
        "To print an invoice again, select it and click <b>Open PDF</b> or <b>Save PDF…</b>.",
        "When money arrives, select the invoice and click <b>Record payment…</b>.",
        "Enter the <b>Amount received</b> (part payments are fine), <b>Payment date</b>, <b>Method</b> "
@@ -474,7 +520,7 @@ steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid
        "Click <b>Payments</b> to see all payments on an invoice."])
 img("payment", 95)
 
-h1("3.6 Stock")
+h1("3.7 Stock")
 steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by warehouse or expiry.",
        "Rows in <b>red</b> have expired; <b>amber</b> rows expire soon.",
        "<b>Adjust…</b>: correct the quantity after a stock count, or write off damaged or expired "
@@ -484,7 +530,7 @@ steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by ware
        "<b>Movement history</b>: everything that happened to the selected batch, and who did it."])
 img("stock", 170)
 
-h1("3.7 Reports")
+h1("3.8 Reports")
 table([
     ["Report", "Use it to"],
     ["Stock summary", "See how much of each product is in each warehouse, and its value."],
@@ -519,13 +565,18 @@ steps(["<b>Period</b>: this month, last month, this or last quarter, this year, 
        "month before)."])
 
 h1("4.3 Overview")
-img("dash_app", 170, "Overview: headline figures, sales trend and top lists.")
+img("dash_app", 170, "Overview: headline figures, the monthly sales trend and the share of sales.")
 steps(["The top row shows net sales, invoices, gross margin, money owed, stock value and "
        "batches expiring soon.",
-       "Point at any bar to see the exact amount. Click <b>Table</b> on a chart to see the numbers "
-       "and export them.",
-       "<b>Click a bar to see what is behind it:</b> a salesperson's bar opens that person, a "
-       "product's bar opens that product, a department colour in the monthly chart opens that "
+       "<b>Net sales by month</b> has one bar per calendar month, from the 1st to the last day "
+       "of the month.",
+       "<b>Sales by salesperson</b>, <b>Sales by product</b> and <b>Sales by customer</b> are pie "
+       "charts showing everyone's share of sales in the chosen period. With many products or "
+       "customers, the smallest are grouped as <b>Other</b>; <b>Table</b> lists them all.",
+       "Point at any bar or slice to see the exact amount. Click <b>Table</b> on a chart to see the "
+       "numbers and export them.",
+       "<b>Click a bar or slice to see what is behind it:</b> a salesperson's slice opens that "
+       "person, a product's slice opens that product, a department colour in the monthly chart opens that "
        "department, and so on.",
        "Click the <b>Money owed</b> chart or figure to see which customers owe the most."])
 
@@ -576,17 +627,19 @@ steps(["Click <b>Audit Log</b> (Managers and Admins).",
        "It lists every change: who, when and what. Search for an invoice number, product or name.",
        "It cannot be edited or deleted by anyone using the app."])
 
-h1("5.3 Training database")
-p("Use a separate practice database for training new staff. Everything in it is sample data and "
-  "every screen shows the amber <b>TRAINING DATABASE</b> strip.")
-steps(["Your administrator creates a second database (e.g. <i>ecl_training</i>) with the training data.",
-       "To practise, open <b>Database connection settings…</b> and enter the training database name.",
+h1("5.3 Trial database (sample data)")
+p("Use a separate trial database to try out the software. Everything in it is made-up sample data "
+  "(example hospitals, pharmacies and suppliers) and every screen shows the amber "
+  "<b>Trial database</b> strip.")
+steps(["Your administrator creates a second database (e.g. <i>ecl_trial</i>) with the sample data.",
+       "To try things out, open <b>Database connection settings…</b> and enter the trial database name.",
        "Switch back to <i>ecl_inventory</i> afterwards. Check that the amber strip has gone."])
-table([["Training login", "Password", "Role"],
-       ["manager", "Demo12345", "Manager"],
-       ["rico1, rico2", "Demo12345", "Sales, Ri and Co"],
-       ["euc1, euc2", "Demo12345", "Sales, Eucalyptus"],
-       ["warehouse", "Demo12345", "Warehouse"]], [55, 40, 75])
+table([["Sample login", "Password", "Role"],
+       ["admin", "test1234", "Admin"],
+       ["manager", "test1234", "Manager"],
+       ["rico1, rico2", "test1234", "Sales, Ri and Co"],
+       ["euc1, euc2", "test1234", "Sales, Eucalyptus"],
+       ["warehouse", "test1234", "Warehouse"]], [55, 40, 75])
 
 h1("5.4 Installing a new version")
 steps(["The administrator installs the new version on their own computer first.",
@@ -613,6 +666,13 @@ table([
      "complete. Tell a Manager; record any refund or credit outside the system for now."],
     ["The dashboard looks out of date", "Press <b>F5</b> in the EOS Dashboard. Figures include "
      "invoices only, not draft orders."],
+    ["A dashboard chart shows only one or two names", "The chart covers the chosen <b>Period</b> "
+     "(This month by default). Early in a month only a few sales may exist yet: choose "
+     "<b>Last 12 months</b> or another period."],
+    ["\"The discounts come to …%\"", "The discount is above the Sales staff limit in Company "
+     "Settings. Ask a Manager to enter the order or invoice."],
+    ["The menu on the left has gone", "Click the menu button (three lines, top left) or press "
+     "<b>Ctrl+M</b>."],
     ["Where is the Dashboard in the main app?", "Charts are only in the separate <b>EOS Dashboard</b> "
      "app (Managers and Admins), see Part 4."],
     ["\"The database needs upgrading\"", "Ask the administrator to run the database upgrade "

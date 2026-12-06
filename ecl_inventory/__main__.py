@@ -31,7 +31,7 @@ def _init_db(args: argparse.Namespace) -> int:
             seed.load_demo_data(s, admin)
     print(f"Database initialised. Admin user: {args.admin_user}")
     if args.demo:
-        print("Training users: " + ", ".join(u for u, _n, _r in seed.DEMO_STAFF)
+        print("Sample users: " + ", ".join(u for u, _n, _r in seed.DEMO_STAFF)
               + f" (password: {seed.DEMO_PASSWORD})")
     return 0
 

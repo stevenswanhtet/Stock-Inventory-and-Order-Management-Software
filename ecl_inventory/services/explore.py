@@ -301,7 +301,7 @@ def detail(session: Session, user: CurrentUser, dim: str, key: int | None,
     trend_start = _month_start(p.end, 11)
     facts = [f for f in _facts(session, sc, min(trend_start, p.prev_start), p.end) if _key(f, dim) == key]
     month_idx = {_month_start(p.end, 11 - i): i for i in range(12)}
-    months = [m.strftime("%b %y") for m in month_idx]
+    months = [m.strftime("%b %Y") for m in month_idx]
     trend, trend_qty = [Z] * 12, [0] * 12
     row = Row(key, name)
     split_sums = {d: defaultdict(lambda: Z) for d in DIMS if d != dim}

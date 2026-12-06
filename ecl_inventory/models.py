@@ -69,6 +69,8 @@ class CompanySettings(Base):
     logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # Practice database with sample records: both apps show a "TRAINING" banner.
     training_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Highest total discount (% of the gross amount) Sales staff may give without a manager.
+    max_sales_discount_pct: Mapped[int] = mapped_column(Integer, default=100)
 
 
 class SchemaInfo(Base):
@@ -287,6 +289,11 @@ class PurchaseOrder(Base):
     expected_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     supplier_ref: Mapped[str] = mapped_column(String(60), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Extra discount on the whole order, on top of any line discounts:
+    # "" (none), "pct" (value is a percentage) or "amount" (value is money).
+    extra_discount_type: Mapped[str] = mapped_column(String(10), default="")
+    extra_discount_value: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    discount_reason: Mapped[str] = mapped_column(String(120), default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
@@ -339,6 +346,11 @@ class SalesOrder(Base):
     customer_ref: Mapped[str] = mapped_column(String(60), default="")
     delivery_address: Mapped[str] = mapped_column(Text, default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Extra discount on the whole order, on top of any line discounts:
+    # "" (none), "pct" (value is a percentage) or "amount" (value is money).
+    extra_discount_type: Mapped[str] = mapped_column(String(10), default="")
+    extra_discount_value: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    discount_reason: Mapped[str] = mapped_column(String(120), default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     picked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -421,7 +433,9 @@ class Invoice(Base):
     ship_to_address: Mapped[str] = mapped_column(Text, default="")
     customer_ref: Mapped[str] = mapped_column(String(60), default="")
     subtotal: Mapped[Decimal] = mapped_column(Money)
-    discount_total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    discount_total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))  # line + extra
+    extra_discount: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))  # whole-invoice part
+    discount_reason: Mapped[str] = mapped_column(String(120), default="")
     tax_total: Mapped[Decimal] = mapped_column(Money)
     total: Mapped[Decimal] = mapped_column(Money)
     amount_paid: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
@@ -469,7 +483,9 @@ class InvoiceLine(Base):
     unit_price: Mapped[Decimal] = mapped_column(Money)
     discount_pct: Mapped[Decimal] = mapped_column(Rate, default=Decimal("0"))
     tax_rate: Mapped[Decimal] = mapped_column(Rate, default=Decimal("0"))
-    net_amount: Mapped[Decimal] = mapped_column(Money)   # after discount, before tax
+    net_amount: Mapped[Decimal] = mapped_column(Money)   # after all discounts, before tax
+    # This line's share of the whole-invoice discount (already taken off net_amount).
+    extra_discount: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     tax_amount: Mapped[Decimal] = mapped_column(Money)
     line_total: Mapped[Decimal] = mapped_column(Money)
     # Purchase cost of the batch shipped (per unit), for margin reporting. Not printed.

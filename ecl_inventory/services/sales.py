@@ -38,10 +38,18 @@ class SOLineInput:
 @dataclass
 class LineAmounts:
     gross: Decimal
-    discount: Decimal
-    net: Decimal
+    discount: Decimal          # line discount (Disc %)
+    net: Decimal               # after every discount, before tax
     tax: Decimal
     total: Decimal
+    extra: Decimal = Decimal(0)   # share of the whole-order discount (included in ``net``)
+
+
+# Extra discount on a whole order or invoice, on top of any line discounts.
+NO_EXTRA, EXTRA_PCT, EXTRA_AMOUNT = "", "pct", "amount"
+DISCOUNT_REASONS = ["Prompt / cash payment", "Bulk / volume order", "Promotion or campaign",
+                    "Contract price (hospital / tender)", "Short-expiry stock", "Loyal customer",
+                    "Goodwill (complaint, late delivery)", "Rounding off"]
 
 
 def line_amounts(quantity: int, unit_price: Decimal, discount_pct: Decimal, tax_rate: Decimal,
@@ -53,13 +61,74 @@ def line_amounts(quantity: int, unit_price: Decimal, discount_pct: Decimal, tax_
     return LineAmounts(gross, discount, net, tax, net + tax)
 
 
-def order_totals(order: SalesOrder, decimals: int) -> LineAmounts:
-    totals = [line_amounts(l.quantity, l.unit_price, l.discount_pct, l.tax_rate, decimals)
-              for l in order.lines]
+def extra_discount_amount(net: Decimal, kind: str, value, decimals: int) -> Decimal:
+    """Money value of a whole-order discount on ``net`` (the total after line discounts)."""
+    if not kind:
+        return Decimal(0)
+    v = to_decimal(value or 0, "Extra discount")
+    if v < 0:
+        raise ValidationError("The extra discount cannot be negative.")
+    if kind == EXTRA_PCT:
+        if v > 100:
+            raise ValidationError("The extra discount must be between 0 and 100%.")
+        return round_money(net * v / 100, decimals)
+    if kind == EXTRA_AMOUNT:
+        v = round_money(v, decimals)
+        if v > net:
+            raise ValidationError(f"The extra discount ({v:,}) is more than the order is worth "
+                                  f"after line discounts ({net:,}).")
+        return v
+    raise ValidationError("Unknown discount type.")
+
+
+def price_lines(lines: list[tuple[int, Decimal, Decimal, Decimal]], kind: str, value,
+                decimals: int) -> list[LineAmounts]:
+    """Amounts for (quantity, unit price, disc %, tax %) lines with a whole-order discount
+    shared across the lines in proportion to their value, so tax stays correct per line."""
+    base = [line_amounts(q, Decimal(p), Decimal(d), Decimal(t), decimals) for q, p, d, t in lines]
+    total_net = sum((a.net for a in base), Decimal(0))
+    extra = extra_discount_amount(total_net, kind, value, decimals)
+    if not extra:
+        return base
+    out = []
+    left = extra
+    last = max(range(len(base)), key=lambda i: base[i].net)
+    for i, ((_q, _p, _d, t), a) in enumerate(zip(lines, base)):
+        share = round_money(extra * a.net / total_net, decimals) if total_net else Decimal(0)
+        share = min(share, left, a.net)
+        left -= share
+        out.append([a, share])
+    out[last][1] += left                                  # rounding remainder
+    result = []
+    for (a, share), (_q, _p, _d, t) in zip(out, lines):
+        net = a.net - share
+        tax = round_money(net * Decimal(t) / 100, decimals)
+        result.append(LineAmounts(a.gross, a.discount, net, tax, net + tax, share))
+    return result
+
+
+def sum_amounts(amounts: list[LineAmounts]) -> LineAmounts:
     z = Decimal(0)
-    return LineAmounts(sum((t.gross for t in totals), z), sum((t.discount for t in totals), z),
-                       sum((t.net for t in totals), z), sum((t.tax for t in totals), z),
-                       sum((t.total for t in totals), z))
+    return LineAmounts(sum((t.gross for t in amounts), z), sum((t.discount for t in amounts), z),
+                       sum((t.net for t in amounts), z), sum((t.tax for t in amounts), z),
+                       sum((t.total for t in amounts), z), sum((t.extra for t in amounts), z))
+
+
+def order_totals(order: SalesOrder, decimals: int) -> LineAmounts:
+    return sum_amounts(price_lines(
+        [(l.quantity, l.unit_price, l.discount_pct, l.tax_rate) for l in order.lines],
+        order.extra_discount_type, order.extra_discount_value, decimals))
+
+
+def check_discount_limit(session: Session, user: CurrentUser, totals: LineAmounts) -> None:
+    """Sales staff may give at most the company's limit; managers and admins any discount."""
+    if user.can(Perm.APPROVE_SALES_ORDERS) or not totals.gross:
+        return
+    limit = get_settings(session).max_sales_discount_pct
+    given = (totals.discount + totals.extra) / totals.gross * 100
+    if given > limit + Decimal("0.005"):
+        raise ValidationError(f"The discounts come to {given:.1f}% of the order value. Sales staff can "
+                              f"give up to {limit}%; ask a manager to enter a larger discount.")
 
 
 SALES_ROLES = (Role.SALES.value, Role.MANAGER.value, Role.ADMIN.value)
@@ -111,7 +180,8 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
     q = (select(SalesOrder)
          .options(selectinload(SalesOrder.lines), selectinload(SalesOrder.customer),
                   selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by),
-                  selectinload(SalesOrder.salesperson), selectinload(SalesOrder.department))
+                  selectinload(SalesOrder.salesperson), selectinload(SalesOrder.department),
+                  selectinload(SalesOrder.invoice))
          .order_by(SalesOrder.id.desc()))
     if department_id:
         q = q.where(SalesOrder.department_id == department_id)
@@ -130,7 +200,8 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
 def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehouse_id: int,
                lines: list[SOLineInput], customer_ref: str = "", delivery_address: str = "",
                notes: str = "", order_id: int | None = None, department_id: int | None = None,
-               salesperson_id: int | None = None) -> SalesOrder:
+               salesperson_id: int | None = None, extra_discount_type: str = NO_EXTRA,
+               extra_discount_value=0, discount_reason: str = "") -> SalesOrder:
     require(user, Perm.CREATE_SALES_ORDERS)
     department_id = resolve_department(session, department_id)
     salesperson_id = resolve_salesperson(session, user, salesperson_id)
@@ -190,9 +261,26 @@ def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehou
     order.customer_ref = customer_ref.strip()
     order.delivery_address = delivery_address.strip() or customer.delivery_address or customer.billing_address
     order.notes = notes.strip()
+    set_extra_discount(session, user, order, extra_discount_type, extra_discount_value, discount_reason)
     session.flush()
     audit(session, user, "update" if order_id else "create", "sales_order", order.id, order.number)
     return order
+
+
+def set_extra_discount(session: Session, user: CurrentUser, order: SalesOrder, kind: str, value,
+                       reason: str) -> LineAmounts:
+    """Record the whole-order discount, check it is valid and within the user's limit."""
+    kind = kind or NO_EXTRA
+    value = to_decimal(value or 0, "Extra discount")
+    if not value:
+        kind = NO_EXTRA
+    order.extra_discount_type = kind
+    order.extra_discount_value = value if kind else Decimal(0)
+    order.discount_reason = (reason or "").strip()[:120] if kind or any(
+        l.discount_pct for l in order.lines) else ""
+    totals = order_totals(order, get_settings(session).currency_decimals)
+    check_discount_limit(session, user, totals)
+    return totals
 
 
 def approve_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:

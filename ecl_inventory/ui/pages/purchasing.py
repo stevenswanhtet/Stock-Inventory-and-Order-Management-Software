@@ -131,7 +131,7 @@ class ReceiveDialog(QDialog):
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setDefaultSectionSize(37)
         self.table.setColumnWidth(0, 300)
         for c, w in enumerate([300, 90, 100, 140, 130, 150]):
             self.table.setColumnWidth(c, w)

@@ -17,7 +17,7 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
   * **Click to follow the thread:** click any bar to open what is behind it, for example department → salesperson → customer → invoice lines. **Back** (Alt+Left) returns.
   * **Filters** for period (including custom dates), department and salesperson; every figure is compared with the previous period.
   * **Presentation mode** (full screen, Esc to exit), **Export PDF** of the current view, and a **Table** or **Export CSV** button on every chart and list. It refreshes every 5 minutes, so it suits a meeting-room screen.
-* **Training database:** a practice copy filled with clearly marked sample records. Both apps show an amber "TRAINING DATABASE" strip so it is never mistaken for live data.
+* **Trial database:** a copy filled with clearly marked sample records (example hospitals, pharmacies and suppliers) for trying out the software. Both apps show an amber "Trial database" strip so it is never mistaken for live data.
 * **Reports and CSV export:** stock summary, low stock, expiry, receivables, and sales by product, customer, salesperson or department.
 * **Audit log.** Every change is recorded with who made it and when. The stock ledger and audit log are append-only at database level.
 
@@ -57,7 +57,7 @@ A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 
 The roles are defined in `ecl_inventory/security.py` (`ROLE_PERMISSIONS`). Every action is checked in the business-logic layer as well as hidden in the interface.
 
-## Try it on one PC (training data)
+## Try it on one PC (sample data)
 
 Requires Python 3.11 or newer.
 
@@ -65,20 +65,20 @@ Requires Python 3.11 or newer.
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python -m ecl_inventory init-db --admin-password Admin12345 --demo
+python -m ecl_inventory init-db --admin-password test1234 --demo
 python -m ecl_inventory              # main app
 python -m ecl_inventory dashboard    # EOS Dashboard app
 ```
 
-With no server configured, the app uses a local SQLite file, so you can try it on one PC. In the installed app, the same training data is offered on the first-run screen ("Fill with training data"). Training logins:
+With no server configured, the app uses a local SQLite file, so you can try it on one PC. In the installed app, the same sample data is offered on the first-run screen ("Fill with sample data"). Every sample login uses the password **test1234**:
 
 | Username | Password | Role |
 |---|---|---|
-| admin | Admin12345 | Admin |
-| manager | Demo12345 | Manager |
-| rico1, rico2 | Demo12345 | Sales (Ri and Co) |
-| euc1, euc2 | Demo12345 | Sales (Eucalyptus) |
-| warehouse | Demo12345 | Warehouse |
+| admin | test1234 | Admin |
+| manager | test1234 | Manager |
+| rico1, rico2 | test1234 | Sales (Ri and Co) |
+| euc1, euc2 | test1234 | Sales (Eucalyptus) |
+| warehouse | test1234 | Warehouse |
 
 ## Going live (shared database)
 
@@ -88,7 +88,7 @@ Step-by-step instructions for a managed cloud database (DigitalOcean or AWS, Sin
 2. On the administrator's PC run `EucalyptusInventoryAdmin.exe setup-live --owner-url "<owner connection>"`. This creates the tables, the first Admin, the departments and warehouses, and a restricted `ecl_app` login for staff PCs.
 3. On each PC, click **Database connection settings…** on the sign-in screen and enter the server, database `ecl_inventory`, user `ecl_app`, its password and SSL mode `require`.
 
-For a shared practice database, create a second database (for example `ecl_training`) on the same server and run `setup-live --demo` against it; staff switch between the two with **Database connection settings…**.
+For a shared trial database, create a second database (for example `ecl_trial`) on the same server and run `setup-live --demo` against it; staff switch between the two with **Database connection settings…**.
 
 After installing a new version, run `EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"` once.
 

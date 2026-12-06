@@ -179,7 +179,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
             .join(InvoiceLine.invoice)
             .options(joinedload(Invoice.customer), joinedload(Invoice.salesperson))
             .where(Invoice.issue_date >= first, Invoice.issue_date <= p.end))).all()
-        out.months = [_month_start(p.end, 11 - i).strftime("%b %y") for i in range(12)]
+        out.months = [_month_start(p.end, 11 - i).strftime("%b %Y") for i in range(12)]
         month_idx = {_month_start(p.end, 11 - i): i for i in range(12)}
         monthly = {name: [Z] * 12 for name in out.departments}
         by_sp: dict[str, Decimal] = defaultdict(lambda: Z)

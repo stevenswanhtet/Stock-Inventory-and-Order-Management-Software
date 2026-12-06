@@ -1,4 +1,4 @@
-"""Capture the screenshots used in the user guide, from a fresh training database.
+"""Capture the screenshots used in the user guide, from a fresh trial (sample data) database.
 
     QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 python tools/capture_guide_screens.py <out_dir>
 """
@@ -49,7 +49,7 @@ app.setStyleSheet(QSS)
 db.init_engine()
 db.create_schema()
 with db.session_scope() as s:
-    seed.load_demo_data(s, seed.bootstrap(s, "admin", "Admin12345"))
+    seed.load_demo_data(s, seed.bootstrap(s, "admin", "test1234"))
 
 
 def dialog(name, fn):
@@ -71,7 +71,7 @@ dialog("connection", conn.exec)
 dialog("firstrun", lambda: L.FirstRunDialog().exec())
 
 with db.session_scope() as s:
-    admin = users.authenticate(s, "admin", "Admin12345")
+    admin = users.authenticate(s, "admin", "test1234")
 ctx = AppContext(admin)
 ctx.reload_settings()
 w = MainWindow(ctx)
@@ -115,11 +115,27 @@ P["Purchase Orders"].table.select_id(2)                       # partly received 
 dialog("receive", P["Purchase Orders"]._receive)
 go("Customer Orders")
 shot(w, "orders")
-draft = SalesOrderDialog(P["Customer Orders"], 51)
+with db.session_scope() as s:
+    from sqlalchemy import func, select
+    from ecl_inventory.models import SalesOrder
+    last_order = s.scalar(select(func.max(SalesOrder.id)))      # the sample draft order
+    first_invoiced = s.scalar(select(func.min(SalesOrder.id)))
+    dispatched = s.scalar(select(SalesOrder.id).where(SalesOrder.status == "DISPATCHED"))
+draft = SalesOrderDialog(P["Customer Orders"], last_order)
 draft.show()
 shot(draft, "order_form")
 draft.close()
-dialog("picklist", lambda: P["Customer Orders"]._view(50))
+dialog("picklist", lambda: P["Customer Orders"]._view(last_order - 1))
+P["Customer Orders"].table.select_id(first_invoiced)
+dialog("order_invoice", P["Customer Orders"]._invoice)
+P["Customer Orders"].table.select_id(dispatched)
+dialog("create_invoice", P["Customer Orders"]._invoice)
+w._fold("Records", True)
+w._fold("Administration", True)
+app.processEvents()
+w.side.grab().save(str(OUT / "sidebar_folded.png"))
+w._fold("Records", False)
+w._fold("Administration", False)
 go("Invoices")
 shot(w, "invoices")
 q = SalesOrderDialog(P["Invoices"], None, quick=True)
@@ -131,6 +147,9 @@ for pid, n in zip(list(q.products)[:2], (12, 5)):
     r = q.lines.add_row({"Product": pid, "Quantity": n, "Unit price": q.products[pid].price})
     q._fill_info(r, pid)
 q.lines.recalc_all()
+q.discount.kind.setCurrentIndex(1)
+q.discount.value.setValue(2)
+q.discount.reason.setCurrentText("Prompt / cash payment")
 shot(q, "new_invoice")
 q.close()
 P["Invoices"].table.selectRow(0)
@@ -156,7 +175,7 @@ dw.period.setCurrentIndex(dw.period.findData("last_12"))
 shot(dw, "dash_app")
 dw.drill("salesperson", None)
 shot(dw, "dash_people")
-top_product = dw.overview._ids["products"][-1]
+top_product = dw.overview._ids["products"][0]
 dw.drill("product", top_product)
 shot(dw, "dash_product")
 dw.timer.stop()

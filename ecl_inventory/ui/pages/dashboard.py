@@ -8,7 +8,10 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QScrollArea, QVBoxLay
 
 from ...security import Perm
 from ...services import analytics, explore, reports
-from ..charts import ORDINAL, SERIES, SINGLE, ChartCard, bar_chart, money_rows, scale_for
+from ..charts import (ORDINAL, SERIES, SINGLE, ChartCard, bar_chart, money_rows, pie_chart, pie_items,
+                      scale_for)
+
+PLURAL = {"salesperson": "salespeople", "product": "products", "customer": "customers"}
 from ..widgets import Page, fmt_date, run_service
 
 
@@ -112,15 +115,15 @@ class DashboardPage(Page):
         if self.show_sales:
             chart_specs.append(("trend", "Net sales by month, by department"))
             chart_specs.append(("people", "Sales by salesperson") if self.show_all
-                               else ("customers", "My top customers"))
-            chart_specs.append(("products", "Top 10 products"))
+                               else ("customers", "My sales by customer"))
+            chart_specs.append(("products", "Sales by product"))
             if self.show_all:
-                chart_specs.append(("customers", "Top 10 customers"))
+                chart_specs.append(("customers", "Sales by customer"))
             chart_specs.append(("ageing", "Money owed, by days overdue"))
         if c(Perm.VIEW_STOCK):
             chart_specs.append(("warehouses", "Stock by warehouse"))
         for i, (key, title) in enumerate(chart_specs):
-            card = ChartCard(title)
+            card = ChartCard(title, min_height=300 if key in ("people", "products", "customers") else 280)
             self.cards[key] = card
             if key == "trend":
                 grid.addWidget(card, 0, 0, 1, 2)       # full width: the main story
@@ -131,7 +134,7 @@ class DashboardPage(Page):
 
         # Action items (to-do counts)
         self.todo_title = QLabel("Action items")
-        self.todo_title.setStyleSheet("font-weight: 600; font-size: 11pt; color: #0B3D24;")
+        self.todo_title.setStyleSheet("font-weight: 600; font-size: 12pt; color: #0B3D24;")
         body.addWidget(self.todo_title)
         todo = QGridLayout()
         todo.setSpacing(12)
@@ -167,7 +170,7 @@ class DashboardPage(Page):
         if not self.drill:
             return None
 
-        def go(index: int, _series: int) -> None:
+        def go(index: int, _series: int = 0) -> None:
             ids = self._ids.get(key, [])
             if 0 <= index < len(ids):
                 self.drill(kind, ids[index])
@@ -254,21 +257,24 @@ class DashboardPage(Page):
                     for i, m in enumerate(d.months)]
             self.cards["trend"].set_chart(chart, unit, ["Month"] + d.departments + ["Total"],
                                           rows if has else [],
-                                          subtitle=f"Last 12 months to {fmt_date(p.end)}, net of tax · {unit}",
+                                          subtitle=f"Calendar months (1st to month end), {d.months[0]} – "
+                                                   f"{d.months[-1]}, net of tax · {unit}",
                                           clickable=bool(self.drill))
         for key, dim in [("people", "salesperson"), ("products", "product"), ("customers", "customer")]:
             if key not in self.cards:
                 continue
-            top = [r for r in tops.get(dim, []) if r.net > 0][:12 if key == "people" else 10]
-            items = list(reversed(top))           # largest at the top
-            self._ids[key] = [explore.row_key(r.id) for r in items]
-            chart, unit = bar_chart([r.name for r in items], [("Net sales", [r.net for r in items], SINGLE)],
-                                    money=True, currency=cur, horizontal=True, font_scale=scale,
-                                    fmt_full=full, on_click=self._click(dim, key)) if items else (None, "")
-            self.cards[key].set_chart(chart, unit, ["Name", f"Net sales ({cur})"],
-                                      [[r.name, f"{r.net:,.0f}"] for r in top],
-                                      subtitle=f"{p.label} · {unit}" if items else p.label,
-                                      clickable=bool(self.drill))
+            rows = [r for r in tops.get(dim, []) if r.net > 0]
+            items = pie_items([(explore.row_key(r.id), r.name, float(r.net)) for r in rows])
+            self._ids[key] = [k for k, _n, _v in items]
+            chart = pie_chart(items, font_scale=scale, fmt_full=full,
+                              on_click=self._click(dim, key)) if items else None
+            total = sum((r.net for r in rows), 0)
+            self.cards[key].set_chart(
+                chart, "", ["Name", f"Net sales ({cur})", "Share"],
+                [[r.name, f"{r.net:,.0f}", f"{r.net / total * 100:.1f}%"] for r in rows],
+                subtitle=(f"{p.label} · share of net sales · {len(rows)} "
+                          f"{PLURAL[dim] if len(rows) != 1 else dim}") if items else p.label,
+                clickable=bool(self.drill))
         if "ageing" in self.cards:
             cats = [n for n, _ in d.ageing]
             vals = [v for _, v in d.ageing]

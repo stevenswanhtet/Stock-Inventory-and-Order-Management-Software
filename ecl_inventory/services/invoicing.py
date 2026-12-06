@@ -12,7 +12,7 @@ from ..security import CurrentUser, Perm
 from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
 from . import sales as sales_service
-from .sales import SOLineInput, SOStatus, line_amounts
+from .sales import SOLineInput, SOStatus, price_lines
 
 PAYMENT_METHODS = ["Bank transfer", "Cash", "Cheque", "Mobile payment", "Other"]
 INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID"]
@@ -20,8 +20,13 @@ INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID"]
 
 def create_invoice(session: Session, user: CurrentUser, order_id: int,
                    issue_date: dt.date | None = None, notes: str = "",
-                   bill_to_name: str | None = None, bill_to_address: str | None = None) -> Invoice:
-    """Invoice a dispatched order. One invoice line per product batch shipped."""
+                   bill_to_name: str | None = None, bill_to_address: str | None = None,
+                   extra_discount_type: str | None = None, extra_discount_value=None,
+                   discount_reason: str | None = None) -> Invoice:
+    """Invoice a dispatched order. One invoice line per product batch shipped.
+
+    The order's whole-order discount is used unless a new one is given here (the person
+    invoicing can still agree a discount, e.g. for prompt payment)."""
     require(user, Perm.CREATE_INVOICES)
     order = get_or_404(session, SalesOrder, order_id, lock=True)
     if issue_date and issue_date > today():
@@ -31,6 +36,13 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
                               f"(currently {order.status.lower()}).")
     if order.invoice is not None:
         raise ValidationError(f"{order.number} has already been invoiced ({order.invoice.number}).")
+    if extra_discount_type is not None and (
+            (extra_discount_type or "", to_decimal(extra_discount_value or 0, "Extra discount"))
+            != (order.extra_discount_type or "", order.extra_discount_value or Decimal(0))
+            or (discount_reason is not None and discount_reason.strip() != order.discount_reason)):
+        sales_service.set_extra_discount(
+            session, user, order, extra_discount_type, extra_discount_value,
+            order.discount_reason if discount_reason is None else discount_reason)
     settings = get_settings(session)
     decimals = settings.currency_decimals
     issue_date = issue_date or today()
@@ -49,27 +61,34 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
         customer_ref=order.customer_ref, notes=notes.strip(), created_by_id=user.id,
         subtotal=Decimal(0), discount_total=Decimal(0), tax_total=Decimal(0), total=Decimal(0),
     )
-    pos = 0
-    gross_total = disc_total = net_total = tax_total = Decimal(0)
+    parts = []
     for line in order.lines:
+        for batch, qty in ([(a.stock_level.batch, a.quantity) for a in line.allocations]
+                           or [(None, line.quantity)]):
+            parts.append((line, batch, qty))
+    amounts = price_lines([(qty, line.unit_price, line.discount_pct, line.tax_rate)
+                           for line, _b, qty in parts],
+                          order.extra_discount_type, order.extra_discount_value, decimals)
+    gross_total = disc_total = net_total = tax_total = extra_total = Decimal(0)
+    for pos, ((line, batch, qty), amt) in enumerate(zip(parts, amounts), start=1):
         product = line.product
-        parts = [(a.stock_level.batch, a.quantity) for a in line.allocations] or [(None, line.quantity)]
-        for batch, qty in parts:
-            pos += 1
-            amt = line_amounts(qty, line.unit_price, line.discount_pct, line.tax_rate, decimals)
-            inv.lines.append(InvoiceLine(
-                position=pos, product_id=product.id, sku=product.sku,
-                description=product.display_name + (f" ({product.pack_size})" if product.pack_size else ""),
-                batch_no=batch.batch_no if batch else "",
-                expiry_date=batch.expiry_date if batch else None, unit=product.unit,
-                quantity=qty, unit_price=line.unit_price, discount_pct=line.discount_pct,
-                tax_rate=line.tax_rate, net_amount=amt.net, tax_amount=amt.tax, line_total=amt.total,
-                unit_cost=(batch.unit_cost if batch else None) or product.cost_price or Decimal(0),
-            ))
-            gross_total += amt.gross
-            disc_total += amt.discount
-            net_total += amt.net
-            tax_total += amt.tax
+        inv.lines.append(InvoiceLine(
+            position=pos, product_id=product.id, sku=product.sku,
+            description=product.display_name + (f" ({product.pack_size})" if product.pack_size else ""),
+            batch_no=batch.batch_no if batch else "",
+            expiry_date=batch.expiry_date if batch else None, unit=product.unit,
+            quantity=qty, unit_price=line.unit_price, discount_pct=line.discount_pct,
+            tax_rate=line.tax_rate, net_amount=amt.net, tax_amount=amt.tax, line_total=amt.total,
+            extra_discount=amt.extra,
+            unit_cost=(batch.unit_cost if batch else None) or product.cost_price or Decimal(0),
+        ))
+        gross_total += amt.gross
+        disc_total += amt.discount + amt.extra
+        extra_total += amt.extra
+        net_total += amt.net
+        tax_total += amt.tax
+    inv.extra_discount = extra_total
+    inv.discount_reason = order.discount_reason if disc_total else ""
     inv.subtotal = gross_total
     inv.discount_total = disc_total
     inv.tax_total = tax_total
@@ -85,7 +104,8 @@ def quick_invoice(session: Session, user: CurrentUser, *, department_id: int, cu
                   warehouse_id: int, lines: list[SOLineInput], salesperson_id: int | None = None,
                   issue_date: dt.date | None = None, customer_ref: str = "",
                   delivery_address: str = "", notes: str = "", bill_to_name: str | None = None,
-                  bill_to_address: str | None = None) -> Invoice:
+                  bill_to_address: str | None = None, extra_discount_type: str = "",
+                  extra_discount_value=0, discount_reason: str = "") -> Invoice:
     """Create an invoice directly from a filled-in form.
 
     In one transaction this records an order, reserves stock first-expiry-first-out,
@@ -97,7 +117,8 @@ def quick_invoice(session: Session, user: CurrentUser, *, department_id: int, cu
         session, user, customer_id=customer_id, warehouse_id=warehouse_id, lines=lines,
         customer_ref=customer_ref, delivery_address=delivery_address,
         notes=("Quick invoice. " + notes).strip(), department_id=department_id,
-        salesperson_id=salesperson_id)
+        salesperson_id=salesperson_id, extra_discount_type=extra_discount_type,
+        extra_discount_value=extra_discount_value, discount_reason=discount_reason)
     sales_service._approve(session, user, order)
     sales_service._pick(session, user, order)
     sales_service._dispatch(session, user, order)

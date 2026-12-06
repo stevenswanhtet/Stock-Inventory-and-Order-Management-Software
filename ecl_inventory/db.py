@@ -58,7 +58,7 @@ def get_engine() -> Engine:
 
 
 # Bump when the schema changes, and add an upgrade step to ``_UPGRADES``.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class SchemaMismatch(RuntimeError):
@@ -136,8 +136,26 @@ def _upgrade_to_3(conn) -> None:
         conn.execute(text("ALTER TABLE company_settings ADD COLUMN training_mode BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
+def _upgrade_to_4(conn) -> None:
+    """Whole-order / whole-invoice discounts and the Sales staff discount limit."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(conn)
+
+    def add(table: str, column: str, ddl: str) -> None:
+        if column not in {c["name"] for c in insp.get_columns(table)}:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+    add("company_settings", "max_sales_discount_pct", "INTEGER NOT NULL DEFAULT 100")
+    add("sales_orders", "extra_discount_type", "VARCHAR(10) NOT NULL DEFAULT ''")
+    add("sales_orders", "extra_discount_value", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
+    add("sales_orders", "discount_reason", "VARCHAR(120) NOT NULL DEFAULT ''")
+    add("invoices", "extra_discount", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
+    add("invoices", "discount_reason", "VARCHAR(120) NOT NULL DEFAULT ''")
+    add("invoice_lines", "extra_discount", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
+
+
 # version -> function(connection) that upgrades from version-1 to version.
-_UPGRADES: dict = {2: _upgrade_to_2, 3: _upgrade_to_3}
+_UPGRADES: dict = {2: _upgrade_to_2, 3: _upgrade_to_3, 4: _upgrade_to_4}
 
 
 def upgrade_schema() -> tuple[int | None, int]:

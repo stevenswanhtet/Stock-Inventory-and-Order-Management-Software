@@ -51,7 +51,7 @@ class LinesEditor(QWidget):
         self.table = QTableWidget(0, len(specs))
         self.table.setHorizontalHeaderLabels([s.title for s in specs])
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setDefaultSectionSize(37)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         hdr = self.table.horizontalHeader()
         for i, s in enumerate(specs):

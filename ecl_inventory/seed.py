@@ -60,10 +60,10 @@ def bootstrap(session: Session, admin_username: str, admin_password: str,
     return admin
 
 
-DEMO_PASSWORD = "Demo12345"
+DEMO_PASSWORD = "test1234"
 
 
-# Training staff: two sales reps per department. Names are deliberately placeholders.
+# Trial staff: two sales reps per department. Names are deliberately placeholders.
 DEMO_STAFF = [
     ("manager", "Sample Manager", Role.MANAGER),
     ("rico1", "Ri and Co Rep 1 (sample)", Role.SALES),
@@ -75,8 +75,9 @@ DEMO_STAFF = [
 
 
 def load_demo_data(session: Session, admin: CurrentUser) -> None:
-    """Training data set: a year of sales on sample records, so every screen and chart has
-    content. Marks the database as a training database (banner in both apps)."""
+    """Trial data set: a year of sales on made-up records, so every screen and chart has
+    content while the company tries the software. Marks the database as a trial database
+    (banner in both apps). Every sample login uses the password ``DEMO_PASSWORD``."""
     staff = {}
     for uname, full, role in DEMO_STAFF:
         staff[uname] = users.to_current(users.create_user(
@@ -108,27 +109,38 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         })
         pmap[sku] = p
 
-    sup1 = catalog.save_supplier(session, admin, {"code": "SUPA", "name": "Sample Supplier A",
-                                                  "contact_person": "[Contact name]", "phone": "+00 000 0000",
-                                                  "email": "orders@supplier-a.example", "address": "[Supplier address]"})
-    sup2 = catalog.save_supplier(session, admin, {"code": "SUPB", "name": "Sample Supplier B",
-                                                  "contact_person": "[Contact name]", "phone": "+00 000 0000",
-                                                  "email": "orders@supplier-b.example", "address": "[Supplier address]"})
+    suppliers = [
+        ("AUS", "Austere Pharmaceuticals", "India"),
+        ("PBS", "Protech Biosystems Pvt. Ltd.", "India"),
+        ("ZHC", "Zenith Health Care Ltd.", "India"),
+        ("CSP", "Chinsri Pharmaceuticals", "Thailand"),
+        ("REX", "Ronak Exim Private Limited", "India"),
+        ("RBH", "Ravenbhel Healthcare Pvt. Ltd.", "India"),
+        ("SCI", "Salud Care (I) Pvt. Ltd.", "India"),
+    ]
+    smap = {}
+    for code, name, country in suppliers:
+        smap[code] = catalog.save_supplier(session, admin, {
+            "code": code, "name": name, "contact_person": "[Contact name]", "phone": "[Phone]",
+            "email": f"orders@{code.lower()}.example", "address": f"[Supplier address]\n{country}"})
+    sup1, sup2 = smap["AUS"], smap["ZHC"]
 
+    # Example customers for the trial (not real records: addresses and contacts are placeholders)
     custs = [
-        ("C001", "Sample Pharmacy A (Yangon)", "Pharmacy", "[Contact name]", "+95 9 000 000 001", "[Street address]\nYangon", 30),
-        ("C002", "Sample Hospital (Yangon)", "Hospital", "[Contact name]", "+95 9 000 000 002", "[Street address]\nYangon", 45),
-        ("C003", "Sample Clinic A (Mandalay)", "Clinic", "[Contact name]", "+95 9 000 000 003", "[Street address]\nMandalay", 14),
-        ("C004", "Sample Pharmacy B (Pathein)", "Pharmacy", "[Contact name]", "+95 9 000 000 004", "[Street address]\nPathein", 30),
-        ("C005", "Sample Clinic B (Mandalay)", "Clinic", "[Contact name]", "+95 9 000 000 005", "[Street address]\nMandalay", 30),
-        ("C006", "Sample Medical Centre (North Dagon)", "Hospital", "[Contact name]", "+95 9 000 000 006", "[Street address]\nNorth Dagon, Yangon", 45),
+        ("C001", "Asia Royal Hospital", "Hospital", "Yangon", 45),
+        ("C002", "Aung Yadanar Hospital", "Hospital", "Yangon", 45),
+        ("C003", "Shwe Ohh Pharmacy", "Pharmacy", "Yangon", 30),
+        ("C004", "Sakura Hospital", "Hospital", "Yangon", 45),
+        ("C005", "Ar Yu International Hospital", "Hospital", "Yangon", 30),
+        ("C006", "Grand Hantha International Hospital", "Hospital", "Yangon", 45),
+        ("C007", "Victoria Hospital", "Hospital", "Yangon", 30),
     ]
     cmap = {}
-    for code, name, ctype, contact, phone, addr, terms in custs:
+    for i, (code, name, ctype, city, terms) in enumerate(custs, start=1):
         cmap[code] = catalog.save_customer(session, admin, {
-            "code": code, "name": name, "customer_type": ctype, "contact_person": contact,
-            "phone": phone, "billing_address": addr, "payment_terms_days": terms,
-            "email": f"accounts@{code.lower()}.example",
+            "code": code, "name": name, "customer_type": ctype, "contact_person": "[Contact name]",
+            "phone": f"+95 9 000 000 {i:03d}", "billing_address": f"[Street address]\n{city}",
+            "payment_terms_days": terms, "email": f"accounts@{code.lower()}.example",
         })
 
     t = today()
@@ -137,7 +149,7 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         purchasing.POLineInput(pmap["PCM500"].id, 3000, 3200),
         purchasing.POLineInput(pmap["AMX500"].id, 1500, 9000),
         purchasing.POLineInput(pmap["CTZ10"].id, 1500, 3600),
-    ], supplier_ref="SUPA-INV-0001")
+    ], supplier_ref="AUS-INV-0001")
     purchasing.approve_purchase_order(session, admin, po1.id)
     l = {ln.product_id: ln.id for ln in po1.lines}
     purchasing.receive_purchase_order(session, admin, po1.id, [
@@ -175,34 +187,47 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
                    if r.warehouse_id == wh1.id)
         inventory.transfer_stock(session, admin, lvl.stock_level_id, dest.id, qty, "Stock distribution")
 
-    # A year of invoiced sales; each department's reps sell that department's products
+    # A year of invoiced sales, spread over calendar months (1st to month end) up to today.
+    # Each department's reps sell that department's products, to every customer, and every
+    # rep has sales in the current month so the dashboard is full from day one.
     import random
     rng = random.Random(7)
     product_dept = {"PCM500": "EUC", "AMX500": "RICO", "MET500": "RICO", "AML5": "RICO",
                     "ORS": "EUC", "VITC": "EUC", "CTZ10": "EUC", "SAN500": "EUC"}
     reps = {"RICO": ["rico1", "rico2"], "EUC": ["euc1", "euc2"]}
     weight = {"rico1": 1.3, "rico2": 0.8, "euc1": 1.1, "euc2": 0.7}
+    customers = list(cmap)
+    reasons = ["Prompt / cash payment", "Bulk / volume order", "Contract price (hospital / tender)"]
+    sales_plan = []
     for months_ago in range(11, -1, -1):
-        for _ in range(4):
-            d = rng.choice(["RICO", "EUC"])
-            sp = rng.choice(reps[d])
-            skus = [k for k, v in product_dept.items() if v == d]
-            picks = rng.sample(skus, k=min(len(skus), rng.randint(1, 3)))
-            day = t - dt.timedelta(days=months_ago * 30 + rng.randint(0, 25))
-            if day > t:
-                day = t
-            inv = invoicing.quick_invoice(
-                session, staff[sp], department_id=dept[d].id, warehouse_id=wh1.id,
-                customer_id=cmap[rng.choice(list(cmap))].id, issue_date=day,
-                lines=[sales.SOLineInput(pmap[k].id, max(1, int(rng.randint(5, 30) * weight[sp])),
-                                         rng.choice([0, 0, 0, 5])) for k in picks])
-            if months_ago >= 2 or rng.random() < 0.3:
-                invoicing.record_payment(session, admin, inv.id, amount=inv.total,
-                                         payment_date=min(t, day + dt.timedelta(days=20)),
-                                         method="Bank transfer", reference=f"BANK-{inv.id:05d}")
-            elif rng.random() < 0.5:
-                invoicing.record_payment(session, admin, inv.id, amount=inv.total / 2,
-                                         payment_date=t, method="Cash")
+        y, m = divmod(t.year * 12 + t.month - 1 - months_ago, 12)
+        first = dt.date(y, m + 1, 1)
+        last = t if months_ago == 0 else (dt.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1)
+                                          - dt.timedelta(days=1))
+        for sp in ("rico1", "rico2", "euc1", "euc2"):
+            for _ in range(2 if months_ago == 0 else rng.randint(1, 3)):
+                day = first + dt.timedelta(days=rng.randint(0, (last - first).days))
+                sales_plan.append((day, sp, months_ago))
+    sales_plan.sort()
+    for n, (day, sp, months_ago) in enumerate(sales_plan):
+        d = "RICO" if sp.startswith("rico") else "EUC"
+        skus = [k for k, v in product_dept.items() if v == d]
+        picks = rng.sample(skus, k=min(len(skus), rng.randint(1, 3)))
+        extra = rng.random() < 0.15
+        inv = invoicing.quick_invoice(
+            session, staff[sp], department_id=dept[d].id, warehouse_id=wh1.id,
+            customer_id=cmap[customers[n % len(customers)]].id, issue_date=day,
+            lines=[sales.SOLineInput(pmap[k].id, max(1, int(rng.randint(5, 30) * weight[sp])),
+                                     rng.choice([0, 0, 0, 5])) for k in picks],
+            extra_discount_type="pct" if extra else "", extra_discount_value=2 if extra else 0,
+            discount_reason=rng.choice(reasons) if extra else "")
+        if months_ago >= 2 or rng.random() < 0.3:
+            invoicing.record_payment(session, admin, inv.id, amount=inv.total,
+                                     payment_date=min(t, day + dt.timedelta(days=20)),
+                                     method="Bank transfer", reference=f"BANK-{inv.id:05d}")
+        elif rng.random() < 0.5:
+            invoicing.record_payment(session, admin, inv.id, amount=inv.total / 2,
+                                     payment_date=t, method="Cash")
 
     # Orders in each workflow state
     def order(cust, lines, ref="", sp="euc1", d="EUC"):

@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from ... import db
 from ...models import SalesOrder
 from ...security import Perm
 from ...services import catalog, inventory, invoicing, sales
-from ...services.sales import SOStatus, line_amounts
+from ...services.sales import (DISCOUNT_REASONS, EXTRA_AMOUNT, EXTRA_PCT, NO_EXTRA, SOStatus,
+                               line_amounts, price_lines, sum_amounts)
 from ..widgets import (Column, DataTable, Page, SearchCombo, confirm, date_edit, date_value,
                        fmt_date, fmt_rate, primary_button, run_service)
 from .lines import LineSpec, LinesEditor
@@ -37,6 +39,73 @@ def sales_filters(page: Page, bar_widgets: list) -> tuple[QComboBox, QCheckBox]:
     return dept, mine
 
 
+class DiscountBox(QFrame):
+    """Extra discount on the whole order or invoice: none, a percentage or a fixed amount,
+    with a reason (pick one of the usual ones or type your own)."""
+    changed = Signal()
+
+    def __init__(self, ctx, kind: str = NO_EXTRA, value=0, reason: str = ""):
+        super().__init__()
+        self.ctx = ctx
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.kind = QComboBox()
+        self.kind.addItem("No extra discount", NO_EXTRA)
+        self.kind.addItem("Percentage off the total", EXTRA_PCT)
+        self.kind.addItem(f"Fixed amount off ({ctx.currency})", EXTRA_AMOUNT)
+        self.value = QDoubleSpinBox()
+        self.value.setGroupSeparatorShown(True)
+        self.value.setMinimumWidth(130)
+        self.reason = QComboBox()
+        self.reason.setEditable(True)
+        self.reason.addItem("")
+        self.reason.addItems(DISCOUNT_REASONS)
+        self.reason.lineEdit().setPlaceholderText("Reason (choose or type)")
+        self.reason.setMinimumWidth(260)
+        lay.addWidget(self.kind)
+        lay.addWidget(self.value)
+        lay.addWidget(QLabel("Reason"))
+        lay.addWidget(self.reason, 1)
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+        self.value.valueChanged.connect(lambda _v: self.changed.emit())
+        self.kind.setCurrentIndex(max(0, self.kind.findData(kind or NO_EXTRA)))
+        self._kind_changed()
+        self.value.setValue(float(value or 0))
+        self.reason.setCurrentText(reason or "")
+
+    def _kind_changed(self):
+        k = self.kind.currentData()
+        self.value.setEnabled(bool(k))
+        if k == EXTRA_PCT:
+            self.value.setDecimals(2)
+            self.value.setRange(0, 100)
+            self.value.setSuffix(" %")
+        else:
+            self.value.setDecimals(self.ctx.decimals)
+            self.value.setRange(0, 1e12)
+            self.value.setSuffix("")
+        if not k:
+            self.value.setValue(0)
+        self.changed.emit()
+
+    def values(self) -> tuple[str, Decimal, str]:
+        k = self.kind.currentData()
+        v = Decimal(str(round(self.value.value(), 2))) if k else Decimal(0)
+        return (k if v else NO_EXTRA), v, self.reason.currentText().strip()
+
+
+def totals_text(ctx, t) -> str:
+    """'Gross − discounts = Net + Tax = Total' line under an order or invoice."""
+    m = ctx.money
+    disc = t.discount + t.extra
+    parts = []
+    if disc:
+        parts.append(f"Gross {m(t.gross)} &nbsp;−&nbsp; Discounts {m(disc)} &nbsp;=&nbsp; ")
+    parts.append(f"Net {m(t.net)} &nbsp;+&nbsp; Tax {m(t.tax)} &nbsp;=&nbsp; "
+                 f"<b>Total {m(t.total)} {ctx.currency}</b>")
+    return "".join(parts)
+
+
 class SalesOrderDialog(QDialog):
     """Customer order form. With ``quick=True`` it becomes the 'New invoice' form: the
     same fields plus invoice date and bill-to, and saving issues the invoice at once."""
@@ -47,7 +116,7 @@ class SalesOrderDialog(QDialog):
         self.invoice: tuple[int, str] | None = None
         self.setWindowTitle("New invoice" if quick else
                             "Edit customer order" if order_id else "New customer order")
-        self.resize(1080, 700 if quick else 640)
+        self.resize(1120, 820 if quick else 720)
         data = run_service(self, self._load)
         if data is None:
             return
@@ -121,11 +190,19 @@ class SalesOrderDialog(QDialog):
         self.lines.changed.connect(self._total)
         self.lines.changed.connect(self._flag_shortfall)
         lay.addWidget(self.lines, 1)
-        hint = QLabel("'Available' excludes expired and already-reserved stock." if quick else
-                      "Stock is reserved batch-by-batch (first expiry, first out) when a manager "
-                      "approves the order. 'Available' excludes expired and already-reserved stock.")
+        hint = QLabel(("'Available' excludes expired and already-reserved stock." if quick else
+                       "Stock is reserved batch-by-batch (first expiry, first out) when a manager "
+                       "approves the order. 'Available' excludes expired and already-reserved stock.")
+                      + " Disc % is a discount on one line; 100% gives that line free of charge "
+                        "(bonus goods, printed as FOC).")
         hint.setObjectName("Hint")
+        hint.setWordWrap(True)
         lay.addWidget(hint)
+        self.discount = DiscountBox(self.ctx, *(order["discount"] if order else (NO_EXTRA, 0, "")))
+        self.discount.changed.connect(self._total)
+        dl = QFormLayout()
+        dl.addRow("Extra discount on the whole " + ("invoice" if quick else "order"), self.discount)
+        lay.addLayout(dl)
 
         if order:
             self.customer.set_value(order["customer_id"])
@@ -169,6 +246,7 @@ class SalesOrderDialog(QDialog):
                      "notes": o.notes, "department_id": o.department_id,
                      "salesperson_id": o.salesperson_id,
                      "salesperson_name": o.salesperson.full_name if o.salesperson else "",
+                     "discount": (o.extra_discount_type, o.extra_discount_value, o.discount_reason),
                      "lines": [(l.product_id, l.quantity, l.unit_price, l.discount_pct) for l in o.lines]}
         return custs, whs, prods, order, depts, people
 
@@ -218,12 +296,22 @@ class SalesOrderDialog(QDialog):
         return {f"Amount ({self.ctx.currency})": self.ctx.money(a.net) if a else ""}
 
     def _total(self):
-        amts = [a for a in (self._amounts(v) for v in self.lines.all_values()) if a]
-        net = sum((a.net for a in amts), Decimal(0))
-        tax = sum((a.tax for a in amts), Decimal(0))
-        self.lines.total_label.setText(
-            f"Net {self.ctx.money(net)} &nbsp;+&nbsp; Tax {self.ctx.money(tax)} &nbsp;=&nbsp; "
-            f"<b>Total {self.ctx.money(net + tax)} {self.ctx.currency}</b>")
+        rows = []
+        for v in self.lines.all_values():
+            p = self.products.get(v.get("Product"))
+            if p is None:
+                continue
+            price = v.get("Unit price") if self.can_price else p.price
+            rows.append((v.get("Quantity") or 0, Decimal(price or 0), v.get("Disc %") or Decimal(0), p.tax))
+        if not hasattr(self, "discount"):
+            return
+        kind, value, _r = self.discount.values()
+        try:
+            amts = price_lines(rows, kind, value, self.ctx.decimals)
+        except Exception as exc:  # noqa: BLE001 - e.g. discount larger than the order
+            self.lines.total_label.setText(f"<span style='color:#B91C1C'>{exc}</span>")
+            return
+        self.lines.total_label.setText(totals_text(self.ctx, sum_amounts(amts)))
 
     def _flag_shortfall(self):
         """Show 'Available' in red where the quantity ordered exceeds sellable stock."""
@@ -251,8 +339,10 @@ class SalesOrderDialog(QDialog):
         lines = [sales.SOLineInput(v["Product"], v["Quantity"], v["Disc %"],
                                    v["Unit price"] if self.can_price else None)
                  for v in self.lines.all_values() if v["Product"] is not None]
+        kind, value, reason = self.discount.values()
         common = dict(customer_id=self.customer.value(), warehouse_id=self.warehouse.currentData(),
-                      lines=lines, customer_ref=self.ref.text(),
+                      lines=lines, customer_ref=self.ref.text(), extra_discount_type=kind,
+                      extra_discount_value=value, discount_reason=reason,
                       delivery_address=self.address.toPlainText(),
                       department_id=self.department.currentData(),
                       salesperson_id=self.salesperson.currentData())
@@ -274,6 +364,72 @@ class SalesOrderDialog(QDialog):
             self.accept()
 
 
+class CreateInvoiceDialog(QDialog):
+    """Invoice a dispatched order: choose the date and confirm (or agree) a discount."""
+
+    def __init__(self, page: Page, order_id: int):
+        super().__init__(page)
+        self.ctx, self.order_id = page.ctx, order_id
+        self.invoice: tuple[int, str] | None = None
+
+        def load(s):
+            o = s.get(SalesOrder, order_id)
+            lines = [(a.quantity if a else l.quantity, l.unit_price, l.discount_pct, l.tax_rate)
+                     for l in o.lines for a in (l.allocations or [None])]
+            return (o.number, o.customer.name, lines,
+                    (o.extra_discount_type, o.extra_discount_value, o.discount_reason))
+        data = run_service(self, load)
+        if data is None:
+            return
+        number, customer, self.rows, disc = data
+        self.setWindowTitle(f"Create invoice - {number}")
+        self.resize(760, 300)
+        form = QFormLayout(self)
+        form.addRow("Order", QLabel(f"<b>{number}</b> &nbsp; {customer}"))
+        self.issue_date = date_edit()
+        self.issue_date.setMaximumDate(self.issue_date.date())
+        form.addRow("Invoice date", self.issue_date)
+        self.discount = DiscountBox(self.ctx, *disc)
+        self.discount.changed.connect(self._total)
+        form.addRow("Extra discount", self.discount)
+        hint = QLabel("Any discount agreed with the customer when invoicing (for example for prompt "
+                      "payment) can be entered here. Line discounts were set on the order.")
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        self.notes = QLineEdit()
+        self.notes.setPlaceholderText("Printed on the invoice")
+        form.addRow("Notes", self.notes)
+        self.total = QLabel()
+        form.addRow(self.total)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Save).setText("Create invoice")
+        bb.button(QDialogButtonBox.Save).setObjectName("Primary")
+        bb.accepted.connect(self._save)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+        self._total()
+
+    def _total(self):
+        kind, value, _r = self.discount.values()
+        try:
+            t = sum_amounts(price_lines(self.rows, kind, value, self.ctx.decimals))
+        except Exception as exc:  # noqa: BLE001
+            self.total.setText(f"<span style='color:#B91C1C'>{exc}</span>")
+            return
+        self.total.setText(totals_text(self.ctx, t))
+
+    def _save(self):
+        kind, value, reason = self.discount.values()
+        res = run_service(self, lambda s: (lambda i: (i.id, i.number))(invoicing.create_invoice(
+            s, self.ctx.user, self.order_id, issue_date=date_value(self.issue_date),
+            notes=self.notes.text(), extra_discount_type=kind, extra_discount_value=value,
+            discount_reason=reason)))
+        if res:
+            self.invoice = res
+            self.accept()
+
+
 class SalesOrdersPage(Page):
     title = "Customer Orders"
 
@@ -290,13 +446,14 @@ class SalesOrdersPage(Page):
         self.approve_btn = QPushButton("Approve && reserve stock")
         self.pick_btn = QPushButton("Mark picked")
         self.dispatch_btn = QPushButton("Dispatch")
-        self.invoice_btn = QPushButton("Create invoice")
+        self.invoice_btn = QPushButton("Invoice")
+        self.invoice_btn.setToolTip("Dispatched order: create its invoice. Invoiced order: open its invoice.")
         self.view_btn = QPushButton("View / pick list")
         self.cancel_btn = QPushButton("Cancel order")
         self.cancel_btn.setObjectName("Danger")
         for b, perm in [(self.new_btn, Perm.CREATE_SALES_ORDERS), (self.edit_btn, Perm.CREATE_SALES_ORDERS),
                         (self.approve_btn, Perm.APPROVE_SALES_ORDERS), (self.pick_btn, Perm.PICK_DISPATCH),
-                        (self.dispatch_btn, Perm.PICK_DISPATCH), (self.invoice_btn, Perm.CREATE_INVOICES),
+                        (self.dispatch_btn, Perm.PICK_DISPATCH), (self.invoice_btn, Perm.VIEW_INVOICES),
                         (self.cancel_btn, Perm.CREATE_SALES_ORDERS)]:
             b.setVisible(ctx.can(perm))
         self.new_btn.clicked.connect(lambda: self._edit(None))
@@ -321,6 +478,9 @@ class SalesOrdersPage(Page):
                 Column("Lines", True)]
         if self.show_money:
             cols.append(Column(f"Total ({ctx.currency})", True))
+        self.show_invoice = ctx.can(Perm.VIEW_INVOICES)
+        if self.show_invoice:
+            cols.append(Column("Invoice"))
         cols += [Column("Status")]
         self.table = DataTable(cols)
         self.table.activated_id.connect(self._view)
@@ -328,6 +488,7 @@ class SalesOrdersPage(Page):
         self.layout_.addWidget(self.table)
         self._status: dict[int, str] = {}
         self._creator: dict[int, int | None] = {}
+        self._invoice_id: dict[int, int | None] = {}
 
     def refresh(self):
         def load(s):
@@ -344,14 +505,17 @@ class SalesOrdersPage(Page):
                 if self.show_money:
                     t = sales.order_totals(o, dec).total
                     cells.append((self.ctx.money(t), t))
+                if self.show_invoice:
+                    cells.append(o.invoice.number if o.invoice else "")
                 cells += [o.status]
-                out.append((o.id, cells, o.status, o.created_by_id))
+                out.append((o.id, cells, o.status, o.created_by_id, o.invoice.id if o.invoice else None))
             return out
         rows = run_service(self, load)
         if rows is None:
             return
         self._status = {r[0]: r[2] for r in rows}
         self._creator = {r[0]: r[3] for r in rows}
+        self._invoice_id = {r[0]: r[4] for r in rows}
         self.table.set_rows([(r[0], r[1]) for r in rows], status_col=self.table.columnCount() - 1)
         self._update_buttons()
 
@@ -363,7 +527,12 @@ class SalesOrdersPage(Page):
         self.approve_btn.setEnabled(st == SOStatus.DRAFT)
         self.pick_btn.setEnabled(st == SOStatus.APPROVED)
         self.dispatch_btn.setEnabled(st == SOStatus.PICKED)
-        self.invoice_btn.setEnabled(st == SOStatus.DISPATCHED)
+        can_create = self.ctx.can(Perm.CREATE_INVOICES)
+        self.invoice_btn.setEnabled((st == SOStatus.DISPATCHED and can_create)
+                                    or self._invoice_id.get(oid) is not None)
+        self.invoice_btn.setText("View invoice" if self._invoice_id.get(oid)
+                                 else "Create invoice" if st == SOStatus.DISPATCHED and can_create
+                                 else "Invoice")
         self.cancel_btn.setEnabled(
             (st == SOStatus.DRAFT and mine)
             or (st in (SOStatus.APPROVED, SOStatus.PICKED) and self.ctx.can(Perm.APPROVE_SALES_ORDERS)))
@@ -385,15 +554,20 @@ class SalesOrdersPage(Page):
 
     def _invoice(self):
         oid = self.table.selected_id()
-        if not oid or not confirm(self, "Create invoice", "Create the invoice for this order now?"):
+        if not oid:
             return
-        inv = run_service(self, lambda s: (lambda i: (i.id, i.number))(
-            invoicing.create_invoice(s, self.ctx.user, oid)))
-        if inv:
-            self.ctx.data_changed()
-            from .invoices import open_invoice_pdf
-            if confirm(self, "Invoice created", f"Invoice {inv[1]} created. Open the PDF now?"):
-                open_invoice_pdf(self, self.ctx, inv[0])
+        from .invoices import InvoiceView, open_invoice_pdf
+        inv_id = self._invoice_id.get(oid)
+        if inv_id:
+            InvoiceView(self, self.ctx, inv_id).exec()
+            return
+        dlg = CreateInvoiceDialog(self, oid)
+        if dlg.layout() is None or not dlg.exec() or not dlg.invoice:
+            return
+        self.ctx.data_changed()
+        inv_id, number = dlg.invoice
+        if confirm(self, "Invoice created", f"Invoice {number} created. Open the PDF now?"):
+            open_invoice_pdf(self, self.ctx, inv_id)
 
     def _view(self, oid):
         if not oid:

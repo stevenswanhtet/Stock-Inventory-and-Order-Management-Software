@@ -235,9 +235,11 @@ def build_invoice_pdf(invoice: Invoice, settings: CompanySettings, target: str |
                Paragraph(f"{ln.quantity:,} {_esc(ln.unit)}", S["cell_r"]),
                Paragraph(fmt_money(ln.unit_price, dec), S["cell_r"])]
         if show_disc:
-            row.append(Paragraph(fmt_rate(ln.discount_pct) if ln.discount_pct else "-", S["cell_r"]))
+            row.append(Paragraph("FOC" if ln.discount_pct >= 100 else
+                                 fmt_rate(ln.discount_pct) if ln.discount_pct else "-", S["cell_r"]))
+        # Line amount before the whole-invoice discount, which is shown in the totals.
         row += [Paragraph(fmt_rate(ln.tax_rate), S["cell_r"]),
-                Paragraph(fmt_money(ln.net_amount, dec), S["cell_r"])]
+                Paragraph(fmt_money(ln.net_amount + (ln.extra_discount or 0), dec), S["cell_r"])]
         data.append(row)
     items = Table(data, colWidths=widths, repeatRows=1)
     style = [
@@ -255,8 +257,15 @@ def build_invoice_pdf(invoice: Invoice, settings: CompanySettings, target: str |
     # Totals + notes ----------------------------------------------------------------
     net = invoice.subtotal - invoice.discount_total
     totals = [("Subtotal", invoice.subtotal)]
+    extra = invoice.extra_discount or Decimal(0)
+    line_disc = invoice.discount_total - extra
+    reason = f" ({_esc(invoice.discount_reason)})" if invoice.discount_reason else ""
+    if line_disc:
+        totals.append(("Line discounts" + (reason if not extra else ""), -line_disc))
+    if extra:
+        totals.append(("Invoice discount" + reason, -extra))
     if invoice.discount_total:
-        totals += [("Discount", -invoice.discount_total), ("Net amount", net)]
+        totals.append(("Net amount", net))
     # tax breakdown by rate
     by_rate: dict[Decimal, list[Decimal]] = {}
     for ln in invoice.lines:

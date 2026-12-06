@@ -102,10 +102,11 @@ def account_button(user: CurrentUser, on_password: Callable[[], None],
 
 
 def training_banner() -> QLabel:
-    """Amber strip shown on every screen when connected to the practice database."""
-    lab = QLabel("<b>Training database</b> &nbsp;·&nbsp; sample records for practice, not real business data")
+    """Amber strip shown on every screen when connected to the trial (sample data) database."""
+    lab = QLabel("<b>Trial database</b> &nbsp;·&nbsp; sample records for trying out the software, "
+                 "not real business data")
     lab.setAlignment(Qt.AlignCenter)
-    lab.setStyleSheet("background:#FFF4D6; color:#7A4B00; padding:4px; font-size:9pt;"
+    lab.setStyleSheet("background:#FFF4D6; color:#7A4B00; padding:4px; font-size:10pt;"
                       "border-bottom:1px solid #F3DFA8;")
     return lab
 
@@ -209,7 +210,7 @@ class DataTable(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setAlternatingRowColors(True)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(32)
+        self.verticalHeader().setDefaultSectionSize(35)
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.setSortingEnabled(True)

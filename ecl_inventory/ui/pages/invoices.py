@@ -15,8 +15,8 @@ from ...models import Invoice
 from ...security import Perm
 from ...services import invoicing
 from ...services.common import get_settings, today
-from ..widgets import (Column, DataTable, Page, confirm, date_edit, date_value, primary_button,
-                       run_service)
+from ..widgets import (Column, DataTable, Page, confirm, date_edit, date_value, fmt_date, fmt_rate,
+                       primary_button, run_service)
 from .sales import SalesOrderDialog, sales_filters
 
 
@@ -47,6 +47,83 @@ def save_invoice_pdf(parent, ctx, invoice_id: int) -> None:
     path, _ = QFileDialog.getSaveFileName(parent, "Save invoice PDF", f"{number}.pdf", "PDF files (*.pdf)")
     if path:
         Path(path).write_bytes(pdf)
+
+
+class InvoiceView(QDialog):
+    """An invoice on screen: header, lines, discounts and totals, with PDF and payment buttons."""
+
+    def __init__(self, parent, ctx, invoice_id: int):
+        super().__init__(parent)
+        self.ctx, self.invoice_id = ctx, invoice_id
+        m = ctx.money
+
+        def load(s):
+            inv = invoicing.get_invoice(s, ctx.user, invoice_id)
+            st = inv.status_on(today())
+            reason = f" ({inv.discount_reason})" if inv.discount_reason else ""
+            line_disc = inv.discount_total - inv.extra_discount
+            head = (f"<h3>{inv.number} <span style='color:#5F6B66'>({st.title()})</span></h3>"
+                    f"<b>Bill to:</b> {inv.bill_to_name} &nbsp; <b>Order:</b> {inv.order.number}"
+                    f" &nbsp; <b>Customer ref:</b> {inv.customer_ref or '-'}<br>"
+                    f"<b>Date:</b> {fmt_date(inv.issue_date)} &nbsp; <b>Due:</b> {fmt_date(inv.due_date)}"
+                    f" &nbsp; <b>Salesperson:</b> {inv.salesperson.full_name if inv.salesperson else '-'}"
+                    + (f"<br><b>Notes:</b> {inv.notes}" if inv.notes else ""))
+            rows = [(l.id, [l.position, l.description, l.batch_no, l.expiry_date, l.quantity,
+                            (m(l.unit_price), l.unit_price),
+                            "FOC" if l.discount_pct >= 100 else fmt_rate(l.discount_pct) if l.discount_pct else "",
+                            fmt_rate(l.tax_rate),
+                            (m(l.net_amount + l.extra_discount), l.net_amount + l.extra_discount)])
+                    for l in inv.lines]
+            tot = [("Subtotal", inv.subtotal)]
+            if line_disc:
+                tot.append(("Line discounts" + ("" if inv.extra_discount else reason), -line_disc))
+            if inv.extra_discount:
+                tot.append(("Invoice discount" + reason, -inv.extra_discount))
+            tot += [("Tax", inv.tax_total), ("<b>Total</b>", inv.total), ("Paid", -inv.amount_paid),
+                    ("<b>Balance due</b>", inv.balance)]
+            return inv.number, head, rows, tot, st
+        data = run_service(self, load)
+        if data is None:
+            return
+        number, head, rows, tot, st = data
+        self.setWindowTitle(f"Invoice {number}")
+        self.resize(1180, 600)
+        lay = QVBoxLayout(self)
+        lab = QLabel(head)
+        lab.setWordWrap(True)
+        lay.addWidget(lab)
+        cur = ctx.currency
+        t = DataTable([Column("#", True), Column("Product", stretch=True), Column("Batch"), Column("Expiry"),
+                       Column("Qty", True), Column("Unit price", True), Column("Disc %", True),
+                       Column("Tax %", True), Column(f"Amount ({cur})", True)])
+        t.set_rows(rows)
+        lay.addWidget(t, 1)
+        totals = QLabel("<table align='right' cellspacing='0' cellpadding='3'>" + "".join(
+            f"<tr><td align='right'>{k}</td><td align='right' width='140'>{'<b>' if k.startswith('<b>') else ''}"
+            f"{m(v)} {cur}</td></tr>" for k, v in tot) + "</table>")
+        lay.addWidget(totals)
+        bar = QHBoxLayout()
+        pdf = QPushButton("Open PDF")
+        pdf.clicked.connect(lambda: open_invoice_pdf(self, ctx, invoice_id))
+        save = QPushButton("Save PDF...")
+        save.clicked.connect(lambda: save_invoice_pdf(self, ctx, invoice_id))
+        bar.addWidget(pdf)
+        bar.addWidget(save)
+        if ctx.can(Perm.RECORD_PAYMENTS) and st != "PAID":
+            pay = QPushButton("Record payment...")
+
+            def do_pay():
+                dlg = PaymentDialog(self, ctx, invoice_id)
+                if dlg.layout() is not None and dlg.exec():
+                    ctx.data_changed()
+                    self.accept()
+            pay.clicked.connect(do_pay)
+            bar.addWidget(pay)
+        bar.addStretch(1)
+        close = primary_button("Close")
+        close.clicked.connect(self.accept)
+        bar.addWidget(close)
+        lay.addLayout(bar)
 
 
 class PaymentDialog(QDialog):
@@ -110,6 +187,8 @@ class InvoicesPage(Page):
                                 "issued in one step")
         self.new_btn.setVisible(ctx.can(Perm.QUICK_INVOICE) and ctx.can(Perm.CREATE_SALES_ORDERS))
         self.new_btn.clicked.connect(self._new)
+        self.view_btn = QPushButton("View")
+        self.view_btn.clicked.connect(lambda: self._with_id(lambda i: InvoiceView(self, ctx, i).exec()))
         self.open_btn = QPushButton("Open PDF")
         self.save_btn = QPushButton("Save PDF...")
         self.pay_btn = QPushButton("Record payment...")
@@ -124,8 +203,8 @@ class InvoicesPage(Page):
         filters = [self.search, self.status]
         self.dept_filter, self.mine = sales_filters(self, filters)
         self.toolbar(*filters)
-        self.toolbar(self.new_btn, self.open_btn, self.save_btn, self.pay_btn, self.hist_btn,
-                     self.export_btn, stretch_at=5)
+        self.toolbar(self.new_btn, self.view_btn, self.open_btn, self.save_btn, self.pay_btn,
+                     self.hist_btn, self.export_btn, stretch_at=6)
         cur = ctx.currency
         self.table = DataTable([Column("Invoice No."), Column("Date"), Column("Customer", stretch=True),
                                 Column("Dept"), Column("Salesperson"), Column("Order"),
@@ -186,7 +265,7 @@ class InvoicesPage(Page):
 
     def _update_buttons(self):
         st = self._status.get(self.table.selected_id())
-        for b in (self.open_btn, self.save_btn, self.hist_btn):
+        for b in (self.view_btn, self.open_btn, self.save_btn, self.hist_btn):
             b.setEnabled(st is not None)
         self.pay_btn.setEnabled(st is not None and st != "PAID")
 

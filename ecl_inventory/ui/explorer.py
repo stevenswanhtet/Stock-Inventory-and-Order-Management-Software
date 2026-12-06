@@ -58,7 +58,7 @@ class TableCard(QFrame):
         titles = QVBoxLayout()
         titles.setSpacing(0)
         t = QLabel(title)
-        t.setStyleSheet("font-weight: 600; font-size: 11pt; color: #0B3D24;")
+        t.setStyleSheet("font-weight: 600; font-size: 12pt; color: #0B3D24;")
         self.hint = QLabel(hint)
         self.hint.setObjectName("Hint")
         titles.addWidget(t)
@@ -350,7 +350,8 @@ class ExplorerTab(_ExplorerBase):
         rows = [[mo, f"{v:,.0f}"] + ([f"{q:,}"] if self.kind == "product" else [])
                 for mo, v, q in zip(d.months, d.trend, d.trend_qty)]
         trend.set_chart(chart, unit, headers, rows if has else [],
-                        subtitle=f"Last 12 months to {fmt_date(p.end)} · {unit}" if has else "No sales")
+                        subtitle=f"Calendar months (1st to month end), {d.months[0]} – {d.months[-1]} · {unit}"
+                        if has else "No sales")
         grid.addWidget(trend, 0, 0, 1, 2)
         cards = []
         for dim in SPLIT_ORDER[self.kind]:

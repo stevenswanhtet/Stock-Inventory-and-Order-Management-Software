@@ -111,7 +111,8 @@ class SettingsPage(Page):
     INTS = [("payment_terms_days", "Default payment terms (days)", 0, 365),
             ("currency_decimals", "Currency decimal places", 0, 4),
             ("expiry_warning_days", "Expiry warning (days)", 0, 1095),
-            ("min_shelf_life_days", "Minimum shelf life to sell (days)", 0, 1095)]
+            ("min_shelf_life_days", "Minimum shelf life to sell (days)", 0, 1095),
+            ("max_sales_discount_pct", "Most discount Sales staff can give (%)", 0, 100)]
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
@@ -144,7 +145,9 @@ class SettingsPage(Page):
         self.w["default_tax_rate"] = QLineEdit()
         of.addRow("Default tax rate for new products (%)", self.w["default_tax_rate"])
         hint = QLabel("Minimum shelf life: batches expiring within this many days are not "
-                      "allocated to customer orders.")
+                      "allocated to customer orders.\nDiscount limit: the most Sales staff can take off "
+                      "an order or invoice in total (line and extra discounts together). Managers and "
+                      "Admins have no limit; 100 means no limit.")
         hint.setWordWrap(True)
         hint.setObjectName("Hint")
         of.addRow(hint)

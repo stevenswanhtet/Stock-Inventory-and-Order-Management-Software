@@ -12,7 +12,8 @@ from decimal import Decimal
 from typing import Callable, Sequence
 
 from PySide6.QtCharts import (QAbstractBarSeries, QBarCategoryAxis, QBarSeries, QBarSet, QChart,
-                              QChartView, QHorizontalBarSeries, QStackedBarSeries, QValueAxis)
+                              QChartView, QHorizontalBarSeries, QPieSeries, QStackedBarSeries,
+                              QValueAxis)
 from PySide6.QtCore import QMargins, Qt
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedLayout,
@@ -56,7 +57,7 @@ def label_decimals(top: float) -> int:
 
 def _font(size: float, bold: bool = False) -> QFont:
     f = QFont()
-    f.setPointSizeF(size)
+    f.setPointSizeF(size * 1.12)          # charts read a little larger than body text
     f.setBold(bold)
     return f
 
@@ -155,6 +156,69 @@ def bar_chart(categories: list[str], series: list[tuple[str, list, str]], *, mon
     return chart, unit
 
 
+OTHER = "#9AA5A0"        # neutral grey for the folded "Other" slice
+PIE_SLICES = 8           # named slices; more than this fold into "Other" (see the Table)
+
+
+def pie_items(rows: list[tuple[object, str, float]]) -> list[tuple[object, str, float]]:
+    """(key, name, value) largest first -> at most PIE_SLICES named slices plus one
+    "Other (n)" slice with key None, so the chart stays readable with hundreds of items."""
+    rows = [r for r in rows if r[2] > 0]
+    if len(rows) <= PIE_SLICES + 1:
+        return rows
+    rest = rows[PIE_SLICES:]
+    return rows[:PIE_SLICES] + [(None, f"Other ({len(rest)})", sum(v for _k, _n, v in rest))]
+
+
+def pie_chart(items: list[tuple[object, str, float]], *, font_scale: float = 1.0,
+              fmt_full: Callable[[float], str] | None = None,
+              on_click: Callable[[int], None] | None = None) -> QChart:
+    """Donut chart of shares. ``items`` = [(key, name, value)], largest first.
+
+    Colours come from the fixed categorical slots, given out in alphabetical order of the
+    names shown, so a name keeps its colour however the ranking moves. The legend names
+    every slice with its share; hovering shows the exact value."""
+    fmt_full = fmt_full or (lambda v: f"{v:,.0f}")
+    total = sum(float(v) for _k, _n, v in items) or 1.0
+    named = sorted(n for k, n, _v in items if k is not None)
+    colour = {n: SERIES[i % len(SERIES)] for i, n in enumerate(named)}
+    chart = QChart()
+    chart.setBackgroundVisible(False)
+    chart.setPlotAreaBackgroundVisible(False)
+    chart.setMargins(QMargins(0, 0, 0, 0))
+    chart.setAnimationOptions(QChart.NoAnimation)
+    series = QPieSeries()
+    series.setHoleSize(0.5)
+    series.setPieSize(0.88)
+    hint = "\nClick for details" if on_click else ""
+    for i, (_key, name, value) in enumerate(items):
+        share = float(value) / total * 100
+        sl = series.append(f"{_short(name, 34)}  {share:.0f}%", float(value))
+        sl.setColor(QColor(colour.get(name, OTHER)))
+        sl.setBorderColor(QColor("#ffffff"))          # 2px surface gap between slices
+        sl.setBorderWidth(2)
+        sl.setLabelVisible(False)
+
+        def on_hover(state: bool, _sl=sl, _n=name, _v=value, _s=share) -> None:
+            _sl.setExploded(state)
+            _sl.setExplodeDistanceFactor(0.04)
+            if state:
+                QToolTip.showText(QCursor.pos(), f"{_n}\n{fmt_full(float(_v))} · {_s:.1f}%{hint}")
+            else:
+                QToolTip.hideText()
+        sl.hovered.connect(on_hover)
+        if on_click:
+            sl.clicked.connect(lambda _i=i: on_click(_i))
+    chart.addSeries(series)
+    legend = chart.legend()
+    legend.setVisible(True)
+    legend.setAlignment(Qt.AlignRight)
+    legend.setFont(_font(8.5 * font_scale))
+    legend.setLabelColor(TEXT)
+    legend.setMarkerShape(legend.MarkerShape.MarkerShapeCircle)
+    return chart
+
+
 class ChartCard(QFrame):
     """A titled panel holding a chart, its unit, a 'Table' button and an empty state."""
 
@@ -168,7 +232,7 @@ class ChartCard(QFrame):
         titles = QVBoxLayout()
         titles.setSpacing(0)
         self.title = QLabel(title)
-        self.title.setStyleSheet("font-weight: 600; font-size: 11pt; color: #0B3D24;")
+        self.title.setStyleSheet("font-weight: 600; font-size: 12pt; color: #0B3D24;")
         self.sub = QLabel(subtitle)
         self.sub.setObjectName("Hint")
         titles.addWidget(self.title)

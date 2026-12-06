@@ -145,15 +145,26 @@ class FirstRunDialog(QDialog):
         form.addRow("Password", self.pw)
         form.addRow("Confirm password", self.pw2)
         from PySide6.QtWidgets import QCheckBox
-        self.training = QCheckBox("Fill with training data (sample records for practice)")
-        self.training.setToolTip("Adds sample staff, products, customers and a year of sales. "
-                                 "Use only for a practice database, never the live one.")
+        self.training = QCheckBox("Fill with sample data (to try out the software)")
+        self.training.setToolTip("Adds sample staff, products, customers, suppliers and a year of sales. "
+                                 "Use only for a trial database, never the live one. Every sample "
+                                 "login uses the password test1234.")
+        self.training.toggled.connect(self._sample_toggled)
         form.addRow(self.training)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Create database && admin")
         bb.accepted.connect(self._go)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
+
+    def _sample_toggled(self, on: bool) -> None:
+        """Trial databases use one easy password for every login, the admin's included."""
+        from ..seed import DEMO_PASSWORD
+        for w in (self.pw, self.pw2):
+            if on and not w.text():
+                w.setText(DEMO_PASSWORD)
+            elif not on and w.text() == DEMO_PASSWORD:
+                w.clear()
 
     def _go(self):
         if self.pw.text() != self.pw2.text():
@@ -176,7 +187,7 @@ class FirstRunDialog(QDialog):
             return
         msg = "Setup complete. Please log in."
         if self.training.isChecked():
-            msg += ("\n\nTraining logins (password " + DEMO_PASSWORD + "):\n"
+            msg += ("\n\nSample logins (password " + DEMO_PASSWORD + "):\n"
                     + "\n".join(f"  {u}  –  {n}" for u, n, _r in DEMO_STAFF))
         QMessageBox.information(self, "Ready", msg)
         self.accept()

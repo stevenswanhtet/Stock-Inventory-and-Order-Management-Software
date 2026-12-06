@@ -261,7 +261,7 @@ def save_department(session: Session, user: CurrentUser, data: dict,
 SETTINGS_TEXT_FIELDS = ["company_name", "address", "phone", "email", "website", "registration_no",
                         "tax_id", "bank_details", "invoice_footer", "currency_code"]
 SETTINGS_INT_FIELDS = ["payment_terms_days", "currency_decimals", "expiry_warning_days",
-                       "min_shelf_life_days"]
+                       "min_shelf_life_days", "max_sales_discount_pct"]
 
 
 def save_settings(session: Session, user: CurrentUser, data: dict) -> CompanySettings:
@@ -281,6 +281,8 @@ def save_settings(session: Session, user: CurrentUser, data: dict) -> CompanySet
             if v < 0:
                 raise ValidationError(f"{f.replace('_', ' ').capitalize()} cannot be negative.")
             setattr(settings, f, v)
+    if settings.max_sales_discount_pct > 100:
+        raise ValidationError("The Sales staff discount limit must be between 0 and 100%.")
     if settings.currency_decimals > 4:
         raise ValidationError("Currency decimals must be between 0 and 4.")
     if "default_tax_rate" in data:

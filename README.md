@@ -11,13 +11,19 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 * **New invoice form:** fill in customer, products and quantities, and the invoice is issued in one step. Stock is deducted first-expiry-first-out; if there is not enough stock, nothing is saved.
 * **Invoice PDFs** with your logo, batch and expiry on every line, commercial tax, the amount in words, bank details and signature blocks.
 * **Payment tracking:** Unpaid, Partly Paid, Paid or Overdue, plus an aged-receivables report.
-* **Meeting dashboard:** sales trend by department, sales by salesperson, top products and customers, money owed by age, and stock by warehouse. Filter by period, department and salesperson. **Presentation mode** shows it full screen for a meeting (Esc to exit); **Export PDF** makes a landscape handout. Every chart has a **Table** button with the exact figures.
-* **EOS Dashboard app:** a separate, read-only app for Managers and Admins that opens straight to the dashboard. It uses the same live database and the same logins; nothing in it can change records. It refreshes every 5 minutes, so it suits a meeting-room screen.
+* **EOS Dashboard app** (Managers and Admins): a separate, read-only app with all the charts; the main app has none. It uses the same live database and logins, and nothing in it can change records.
+  * **Overview:** sales trend by department, sales by salesperson, top products and customers, money owed by age, stock by warehouse, and action items.
+  * **Drill-down tabs** for **Salespeople, Products, Customers, Departments and Warehouses.** Each lists every entry with sales, change against the previous period, share, margin and money owed. Pick one to see its monthly trend, top products, customers or salespeople, money owed and every invoice. A product also shows stock by batch and expiry.
+  * **Click to follow the thread:** click any bar to open what is behind it, for example department → salesperson → customer → invoice lines. **Back** (Alt+Left) returns.
+  * **Filters** for period (including custom dates), department and salesperson; every figure is compared with the previous period.
+  * **Presentation mode** (full screen, Esc to exit), **Export PDF** of the current view, and a **Table** or **Export CSV** button on every chart and list. It refreshes every 5 minutes, so it suits a meeting-room screen.
 * **Training database:** a practice copy filled with clearly marked sample records. Both apps show an amber "TRAINING DATABASE" strip so it is never mistaken for live data.
 * **Reports and CSV export:** stock summary, low stock, expiry, receivables, and sales by product, customer, salesperson or department.
 * **Audit log.** Every change is recorded with who made it and when. The stock ledger and audit log are append-only at database level.
 
-![Dashboard](docs/screenshots/dashboard.png)
+![EOS Dashboard](docs/screenshots/dashboard.png)
+
+![EOS Dashboard: one salesperson](docs/screenshots/dashboard-salesperson.png)
 
 ![New invoice](docs/screenshots/new-invoice.png)
 

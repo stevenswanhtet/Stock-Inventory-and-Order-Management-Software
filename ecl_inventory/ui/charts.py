@@ -68,8 +68,11 @@ def _short(text: str, n: int = 30) -> str:
 def bar_chart(categories: list[str], series: list[tuple[str, list, str]], *, money: bool,
               currency: str, horizontal: bool = False, stacked: bool = False,
               value_labels: bool = True, font_scale: float = 1.0,
-              fmt_full: Callable[[float], str] | None = None) -> tuple[QChart, str]:
-    """Build a bar chart. ``series`` = [(name, values, hex colour)]. Returns (chart, unit)."""
+              fmt_full: Callable[[float], str] | None = None,
+              on_click: Callable[[int, int], None] | None = None) -> tuple[QChart, str]:
+    """Build a bar chart. ``series`` = [(name, values, hex colour)]. Returns (chart, unit).
+
+    ``on_click(category_index, series_index)`` is called when a bar is clicked."""
     flat = [float(v) for _n, vals, _c in series for v in vals]
     if stacked:
         flat = [sum(float(vals[i]) for _n, vals, _c in series) for i in range(len(categories))]
@@ -91,7 +94,8 @@ def bar_chart(categories: list[str], series: list[tuple[str, list, str]], *, mon
     top = max(flat, default=0) / div
     dec = label_decimals(top)
     cats = [_short(c) for c in categories]
-    for name, values, colour in series:
+    hint = "\nClick for details" if on_click else ""
+    for si, (name, values, colour) in enumerate(series):
         bs = QBarSet(name)
         for v in values:
             bs.append(round(float(v) / div, dec))
@@ -105,10 +109,12 @@ def bar_chart(categories: list[str], series: list[tuple[str, list, str]], *, mon
         def on_hover(state: bool, index: int, _bs=bs, _vals=values, _name=name) -> None:
             if state and 0 <= index < len(categories):
                 label = categories[index] + (f" · {_name}" if len(series) > 1 else "")
-                QToolTip.showText(QCursor.pos(), f"{label}\n{fmt_full(float(_vals[index]))}")
+                QToolTip.showText(QCursor.pos(), f"{label}\n{fmt_full(float(_vals[index]))}{hint}")
             else:
                 QToolTip.hideText()
         bs.hovered.connect(on_hover)
+        if on_click:
+            bs.clicked.connect(lambda index, _si=si: on_click(index, _si))
         s.append(bs)
     if value_labels and not stacked:
         s.setLabelsVisible(True)
@@ -170,6 +176,7 @@ class ChartCard(QFrame):
         head.addLayout(titles, 1)
         self.table_btn = QPushButton("Table")
         self.table_btn.setToolTip("Show the numbers behind this chart")
+        self.table_btn.setProperty("screen_only", True)
         self.table_btn.clicked.connect(self._show_table)
         head.addWidget(self.table_btn, alignment=Qt.AlignTop)
         lay.addLayout(head)
@@ -189,8 +196,9 @@ class ChartCard(QFrame):
         self._headers: list[str] = []
 
     def set_chart(self, chart: QChart | None, unit: str, headers: list[str], rows: list[list[str]],
-                  subtitle: str | None = None) -> None:
+                  subtitle: str | None = None, clickable: bool = False) -> None:
         self._headers, self._rows = headers, rows
+        self.view.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
         if subtitle is not None:
             self.sub.setText(subtitle)
         else:

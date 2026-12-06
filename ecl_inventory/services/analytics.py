@@ -80,6 +80,20 @@ def period(key: str, on: dt.date | None = None) -> Period:
                   min(ps + (t - s), _month_end(ps)))
 
 
+def make_period(key: str, start: dt.date | None = None, end: dt.date | None = None) -> Period:
+    """A named period, or ``custom`` from ``start`` to ``end`` compared with the same
+    number of days just before it."""
+    if key != "custom":
+        return period(key)
+    if not start or not end:
+        raise ValueError("A custom period needs a start and an end date.")
+    if end < start:
+        start, end = end, start
+    days = (end - start).days
+    pe = start - dt.timedelta(days=1)
+    return Period("custom", "Custom period", start, end, pe - dt.timedelta(days=days), pe)
+
+
 @dataclass
 class MeetingData:
     period: Period
@@ -126,9 +140,10 @@ def _top(d: dict[str, Decimal], n: int) -> list[tuple[str, Decimal]]:
 
 
 def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_month",
-                 department_id: int | None = None, salesperson_id: int | None = None) -> MeetingData:
+                 department_id: int | None = None, salesperson_id: int | None = None,
+                 start: dt.date | None = None, end: dt.date | None = None) -> MeetingData:
     settings = get_settings(session)
-    p = period(period_key)
+    p = make_period(period_key, start, end)
     show_sales = user.can(Perm.VIEW_SALES_PERFORMANCE)
     show_all = user.can(Perm.VIEW_ALL_SALES)
     if salesperson_id and not show_all and salesperson_id != user.id:

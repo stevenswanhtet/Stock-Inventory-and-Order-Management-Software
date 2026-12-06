@@ -11,7 +11,6 @@ from ..config import APP_TITLE, get_database_url, resource_path
 from ..security import Perm
 from .login import ChangePasswordDialog, describe_url
 from .pages.admin import AuditLogPage, SettingsPage, UsersPage
-from .pages.dashboard import DashboardPage
 from .pages.invoices import InvoicesPage
 from .pages.masterdata import (CustomersPage, DepartmentsPage, ProductsPage, SuppliersPage,
                                WarehousesPage)
@@ -106,7 +105,7 @@ class MainWindow(QMainWindow):
         # Pages filtered by permission ------------------------------------------------
         c = ctx.can
         self.pages: list[Page] = []
-        self._add("Dashboard", DashboardPage(ctx, self.navigate, self.set_presentation))
+        # Charts and figures live in the separate EOS Dashboard app (Managers and Admins).
         if c(Perm.VIEW_SALES_ORDERS):
             self._add("Customer Orders", SalesOrdersPage(ctx))
         if c(Perm.VIEW_INVOICES):
@@ -140,23 +139,6 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start(AUTO_REFRESH_MS)
-
-    def set_presentation(self, on: bool) -> None:
-        """Full-screen dashboard for meetings: hide navigation and chrome."""
-        for w in (self.side, self.top, self.statusBar()):
-            w.setVisible(not on)
-        if on:
-            self._was_maximized = self.isMaximized()
-            self.showFullScreen()
-        elif self.isFullScreen():
-            self.showMaximized() if getattr(self, "_was_maximized", False) else self.showNormal()
-
-    def keyPressEvent(self, e):  # noqa: N802
-        page = self.stack.currentWidget()
-        if e.key() == Qt.Key_Escape and getattr(page, "presenting", False):
-            page.toggle_presentation(False)
-            return
-        super().keyPressEvent(e)
 
     def _add(self, name: str, page: Page) -> None:
         page.title = name

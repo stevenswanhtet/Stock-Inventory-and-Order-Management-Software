@@ -202,7 +202,8 @@ table([
     ["Invoices", "Professional PDF invoices issued by EOS Distribution, with payment tracking."],
     ["Departments", "Every sale belongs to Ri and Co or Eucalyptus, for reporting."],
     ["Buying", "Purchase orders to suppliers, and receiving goods into stock."],
-    ["Dashboards", "Charts for meetings, in the main app and in the separate EOS Dashboard app."],
+    ["EOS Dashboard", "A separate app for Managers and Admins: charts for meetings, and details "
+                      "per salesperson, product, customer, department and warehouse."],
 ], [35, 135])
 
 h1("1.2 Who can do what")
@@ -254,7 +255,7 @@ steps(["Type your <b>Username</b> and <b>Password</b> and click <b>Sign in</b>."
 img("signin", 75)
 
 h1("1.6 Finding your way around")
-img("dashboard", 170, "The main window: menu on the left, the chosen screen on the right.")
+img("main", 170, "The main window: menu on the left, the chosen screen on the right.")
 steps(["The <b>menu on the left</b> lists the screens your role can use.",
        "Every list has a <b>search box</b>. Click a column heading to sort by it.",
        "Double-click a row to open it.",
@@ -284,7 +285,7 @@ table([
                        "tax ID, credit limit."],
     ["9", "Opening stock", "A stock count of every warehouse: product, batch number, expiry date "
                            "and quantity of each batch on the shelf."],
-    ["10", "Check", "Look at the Stock screen and the Dashboard."],
+    ["10", "Check", "Look at the Stock screen and the EOS Dashboard."],
 ], [12, 38, 120])
 tip("Prepare the product and customer lists in Excel first. Typing them in is then quick, and the "
     "same list is useful for checking afterwards.")
@@ -393,27 +394,14 @@ note("Expired stock cannot be entered as opening stock. Keep it out of the count
 h1("2.10 Check everything")
 steps(["Open <b>Stock</b>: every batch should be listed with the right warehouse and quantity.",
        "Open <b>Reports → Stock summary</b> to compare totals with your count sheet.",
-       "Open the <b>Dashboard</b>: stock by warehouse should show all five warehouses.",
+       "Open the <b>EOS Dashboard</b> app, <b>Warehouses</b> tab: all five warehouses should be "
+       "listed with their stock.",
        "Sign in once as a Sales user and once as a Warehouse user to check what they see."])
 
 # ---------------------------------------------------------------------------------- Part 3
 part("Part 3 · Everyday tasks")
 
-h1("3.1 Dashboard")
-p("The dashboard shows the most important figures and charts. Sales staff see only their own sales.")
-steps(["Click <b>Dashboard</b>.",
-       "Choose the <b>Period</b> (this month, last month, this quarter, last quarter, this year, "
-       "last 12 months).",
-       "Managers can pick one <b>Department</b> or one <b>Salesperson</b>.",
-       "Point at a bar to see the exact amount. Click <b>Table</b> on any chart to see the numbers "
-       "(and export them).",
-       "Click a figure at the top or an action item at the bottom to go to that screen."])
-h2("Using it in a meeting")
-steps(["Click <b>Presentation mode</b>: the dashboard fills the screen with larger text.",
-       "Press <b>Esc</b> to go back.",
-       "Click <b>Export PDF</b> to save a handout of the dashboard."])
-
-h1("3.2 Buying stock: purchase orders")
+h1("3.1 Buying stock: purchase orders")
 steps(["Click <b>Purchase Orders</b>, then <b>New PO</b>.",
        "Choose the <b>Supplier</b> and <b>Deliver to warehouse</b>. Optionally enter "
        "<b>Expected delivery</b> and the <b>Supplier reference</b>.",
@@ -422,7 +410,7 @@ steps(["Click <b>Purchase Orders</b>, then <b>New PO</b>.",
        "A manager selects it and clicks <b>Approve</b>. It can now be sent to the supplier."])
 img("po_form", 150)
 
-h1("3.3 Receiving goods")
+h1("3.2 Receiving goods")
 p("When the delivery arrives (Warehouse staff or Manager):")
 steps(["In <b>Purchase Orders</b>, select the order and click <b>Receive goods…</b>.",
        "For each line, check the <b>Receive qty</b>. Change it if less arrived.",
@@ -434,7 +422,7 @@ steps(["In <b>Purchase Orders</b>, select the order and click <b>Receive goods�
        "rest later the same way."])
 img("receive", 165)
 
-h1("3.4 Customer orders")
+h1("3.3 Customer orders")
 p("Use customer orders when goods need approval and picking before they leave the warehouse.")
 h2("Step 1: create the order (Sales)")
 steps(["Click <b>Customer Orders</b>, then <b>New order</b>.",
@@ -458,7 +446,7 @@ steps(["Select the dispatched order and click <b>Create invoice</b>.",
 tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
     "is released.")
 
-h1("3.5 New invoice (quick)")
+h1("3.4 New invoice (quick)")
 p("For a sale that does not need approval and picking, such as a counter sale. Stock is taken "
   "and the invoice issued in one step.")
 steps(["Click <b>Invoices</b>, then <b>New invoice…</b>.",
@@ -473,7 +461,7 @@ img("new_invoice", 165)
 note("If there is not enough stock for any line, the invoice is not created and nothing changes. "
      "Reduce the quantity or choose another warehouse.")
 
-h1("3.6 Invoices and payments")
+h1("3.5 Invoices and payments")
 steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid, Overdue or Paid.",
        "<b>My sales only</b> (ticked for Sales staff) shows your own invoices. Untick it to see all.",
        "To print an invoice again, select it and click <b>Open PDF</b> or <b>Save PDF…</b>.",
@@ -483,7 +471,7 @@ steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid
        "Click <b>Payments</b> to see all payments on an invoice."])
 img("payment", 95)
 
-h1("3.7 Stock")
+h1("3.6 Stock")
 steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by warehouse or expiry.",
        "Rows in <b>red</b> have expired; <b>amber</b> rows expire soon.",
        "<b>Adjust…</b>: correct the quantity after a stock count, or write off damaged or expired "
@@ -493,7 +481,7 @@ steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by ware
        "<b>Movement history</b>: everything that happened to the selected batch, and who did it."])
 img("stock", 170)
 
-h1("3.8 Reports")
+h1("3.7 Reports")
 table([
     ["Report", "Use it to"],
     ["Stock summary", "See how much of each product is in each warehouse, and its value."],
@@ -506,21 +494,73 @@ steps(["Choose the dates or options and click <b>Run</b>.",
        "Click <b>Export CSV</b> to open the report in Excel."])
 img("reports", 170)
 
-h1("3.9 EOS Dashboard app (Managers and Admins)")
-p("A separate app that opens straight to the dashboard. It reads the same live database but "
-  "cannot change anything, so it is safe on a meeting-room screen.")
+# ---------------------------------------------------------------------------------- Part 4
+part("Part 4 · EOS Dashboard (Managers and Admins)")
+
+h1("4.1 Open the EOS Dashboard")
+p("EOS Dashboard is a separate app for meetings and for looking into the figures. It reads the "
+  "same live database as the main app but cannot change anything, so it is safe on a "
+  "meeting-room screen. The main app has no charts; everything is here.")
 steps(["Open <b>EOS Dashboard</b> from the Start menu (or Applications on a Mac).",
        "Sign in with your usual username and password. Sales and Warehouse logins are not accepted.",
-       "Choose the period, department and salesperson. Figures refresh every 5 minutes, or press "
-       "<b>F5</b>.",
-       "Use <b>Presentation mode</b> and <b>Export PDF</b> as in 3.1.",
+       "Figures refresh every 5 minutes. Press <b>F5</b> (or click <b>Refresh</b>) for the latest.",
        "Click <b>Sign out</b> when you finish."])
-img("dash_app", 170)
 
-# ---------------------------------------------------------------------------------- Part 4
-part("Part 4 · Administration")
+h1("4.2 Choose what to look at")
+p("The bar under the title applies to every tab.")
+steps(["<b>Period</b>: this month, last month, this or last quarter, this year, last 12 months, or "
+       "<b>Custom dates…</b> to type your own <b>from</b> and <b>to</b> dates.",
+       "<b>Department</b>: all, Ri and Co, or Eucalyptus.",
+       "<b>Salesperson</b>: everyone, or one person.",
+       "Each figure is compared with the period just before it (for example last month with the "
+       "month before)."])
 
-h1("4.1 Staff joining, leaving and forgotten passwords")
+h1("4.3 Overview")
+img("dash_app", 170, "Overview: headline figures, sales trend and top lists.")
+steps(["The top row shows net sales, invoices, gross margin, money owed, stock value and "
+       "batches expiring soon.",
+       "Point at any bar to see the exact amount. Click <b>Table</b> on a chart to see the numbers "
+       "and export them.",
+       "<b>Click a bar to see what is behind it:</b> a salesperson's bar opens that person, a "
+       "product's bar opens that product, a department colour in the monthly chart opens that "
+       "department, and so on.",
+       "Click the <b>Money owed</b> chart or figure to see which customers owe the most."])
+
+h1("4.4 Details per salesperson, product, customer and department")
+p("The <b>Salespeople</b>, <b>Products</b>, <b>Customers</b> and <b>Departments</b> tabs all work "
+  "the same way.")
+img("dash_people", 170, "Salespeople tab: the list on the left, the chosen person on the right.")
+steps(["The list on the left shows each one with net sales, change against the previous period, "
+       "share of the total, invoices, margin and money owed. Click a column heading to sort, for "
+       "example by <b>vs prev.</b> to find who grew most.",
+       "Type in the search box to find one quickly.",
+       "Click a row. The right side shows that one's figures, sales by month for the last 12 months, "
+       "and its top products, customers, salespeople or departments.",
+       "<b>Keep clicking to follow the thread:</b> click a bar on the right (for example a customer "
+       "in a salesperson's top customers) to open that customer.",
+       "At the bottom is every invoice in the period. Double-click one to see its lines.",
+       "Click <b>Back</b> at the top left (or press <b>Alt+Left</b>) to return to where you were."])
+img("dash_product", 170, "A product: sales by month, who buys and sells it, stock by batch and expiry.")
+tip("A product also shows its <b>stock on hand</b> in every warehouse, by batch and expiry date. "
+    "Amber rows expire soon; red rows have expired.")
+
+h1("4.5 Warehouses")
+steps(["Click the <b>Warehouses</b> tab. The list shows units, value at cost, and batches expiring "
+       "soon or expired in each warehouse.",
+       "Click a warehouse to see its products (largest value first) and all its batches by expiry date.",
+       "Click a product bar, or double-click a product, to open that product's sales and stock."])
+
+h1("4.6 Using it in a meeting")
+steps(["Click <b>Presentation mode</b>: the dashboard fills the screen with larger figures. "
+       "Press <b>Esc</b> to go back.",
+       "Click <b>Export PDF</b> to save what is on screen as a handout. On a detail tab this is the "
+       "chosen salesperson, product, customer, department or warehouse.",
+       "Every table has <b>Export CSV</b> to open it in Excel."])
+
+# ---------------------------------------------------------------------------------- Part 5
+part("Part 5 · Administration")
+
+h1("5.1 Staff joining, leaving and forgotten passwords")
 steps(["<b>Forgotten password:</b> in <b>Users &amp; Roles</b>, select the person, click "
        "<b>Reset password…</b> and give them the temporary password. They choose a new one at sign-in.",
        "<b>Change of job:</b> select the person, click <b>Edit</b> and change the <b>Role</b>.",
@@ -528,12 +568,12 @@ steps(["<b>Forgotten password:</b> in <b>Users &amp; Roles</b>, select the perso
        "stay in the reports. Do not reuse their login for someone else."])
 note("There must always be at least one active Admin. The system will not let you disable the last one.")
 
-h1("4.2 Audit log")
+h1("5.2 Audit log")
 steps(["Click <b>Audit Log</b> (Managers and Admins).",
        "It lists every change: who, when and what. Search for an invoice number, product or name.",
        "It cannot be edited or deleted by anyone using the app."])
 
-h1("4.3 Training database")
+h1("5.3 Training database")
 p("Use a separate practice database for training new staff. Everything in it is sample data and "
   "every screen shows the amber <b>TRAINING DATABASE</b> strip.")
 steps(["Your administrator creates a second database (e.g. <i>ecl_training</i>) with the training data.",
@@ -545,22 +585,22 @@ table([["Training login", "Password", "Role"],
        ["euc1, euc2", "Demo12345", "Sales, Eucalyptus"],
        ["warehouse", "Demo12345", "Warehouse"]], [55, 40, 75])
 
-h1("4.4 Installing a new version")
+h1("5.4 Installing a new version")
 steps(["The administrator installs the new version on their own computer first.",
        "If the release notes say so, the administrator runs the database upgrade "
        "(<i>EucalyptusInventoryAdmin.exe upgrade-db</i>).",
        "Then install the new version on every other computer. A computer still on the old version "
        "shows a message asking to be updated."])
 
-# ---------------------------------------------------------------------------------- Part 5
-part("Part 5 · Problems and questions")
+# ---------------------------------------------------------------------------------- Part 6
+part("Part 6 · Problems and questions")
 table([
     ["Problem", "What to do"],
     ["\"Cannot reach the database\"", "Check the internet connection. If it still fails, the "
      "office's internet address may have changed: ask the administrator to add it to the "
      "database's trusted sources."],
     ["\"Invalid username or password\"", "Check Caps Lock and the keyboard language. If you "
-     "still cannot sign in, ask an Admin to reset your password (4.1)."],
+     "still cannot sign in, ask an Admin to reset your password (5.1)."],
     ["A button is missing", "Your role does not allow that action. Ask a Manager."],
     ["\"Not enough stock\"", "Some stock may be reserved for approved orders or too close to "
      "expiry. Check <b>Stock</b> and the <b>Available</b> column, or use another warehouse."],
@@ -568,10 +608,12 @@ table([
      "invoices use the new details."],
     ["An invoice was entered by mistake", "Invoices cannot be deleted, so the record stays "
      "complete. Tell a Manager; record any refund or credit outside the system for now."],
-    ["The dashboard looks out of date", "Press <b>F5</b>. Figures include invoices only, not "
-     "draft orders."],
+    ["The dashboard looks out of date", "Press <b>F5</b> in the EOS Dashboard. Figures include "
+     "invoices only, not draft orders."],
+    ["Where is the Dashboard in the main app?", "Charts are only in the separate <b>EOS Dashboard</b> "
+     "app (Managers and Admins), see Part 4."],
     ["\"The database needs upgrading\"", "Ask the administrator to run the database upgrade "
-     "(4.4)."],
+     "(5.4)."],
 ], [48, 122])
 p("For anything else, contact your system administrator.")
 

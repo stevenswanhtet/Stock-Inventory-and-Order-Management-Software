@@ -1,18 +1,13 @@
-"""Meeting dashboard: headline figures and charts, filterable by period, department
-and salesperson, with a full-screen presentation mode and PDF export."""
+"""Overview tab of the EOS Dashboard app: headline figures, charts and action items."""
 from __future__ import annotations
 
-import datetime as dt
 from typing import Callable
 
-from PySide6.QtCore import QMarginsF, QRect, Qt
-from PySide6.QtGui import QFont, QKeySequence, QPageLayout, QPageSize, QPainter, QPdfWriter, QShortcut
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from ...security import Perm
-from ...services import analytics, reports
-from ...services.sales import list_departments, list_salespeople
+from ...services import analytics, explore, reports
 from ..charts import ORDINAL, SERIES, SINGLE, ChartCard, bar_chart, money_rows, scale_for
 from ..widgets import Page, fmt_date, run_service
 
@@ -53,48 +48,22 @@ class Tile(QFrame):
 
 
 class DashboardPage(Page):
-    title = "Dashboard"
+    """Overview tab of the EOS Dashboard app. Filters come from the window; clicking a
+    bar or tile opens the matching drill-down tab through ``drill(kind, id)``."""
+    title = "Overview"
 
-    def __init__(self, ctx, navigate: Callable[[str], None] | None,
-                 present: Callable[[bool], None] | None = None, parent=None):
+    def __init__(self, ctx, filters: Callable[[], dict], drill: Callable[[str, object], None] | None = None,
+                 parent=None):
         super().__init__(ctx, parent)
-        self.navigate = navigate
-        self.present = present
+        self.filters = filters
+        self.drill = drill
         self.presenting = False
         c = ctx.can
         self.show_sales = c(Perm.VIEW_SALES_PERFORMANCE)
         self.show_all = c(Perm.VIEW_ALL_SALES)
+        self._dept_ids: dict[str, int | None] = {}
+        self._ids: dict[str, list] = {}
 
-        # Filters: one row above everything -------------------------------------------
-        self.period = QComboBox()
-        for key, label in analytics.PERIODS:
-            self.period.addItem(label, key)
-        self.dept = QComboBox()
-        self.salesperson = QComboBox()
-        self.present_btn = QPushButton("Presentation mode")
-        self.present_btn.setToolTip("Full screen for meetings (Esc to exit)")
-        self.pdf_btn = QPushButton("Export PDF")
-        self.present_btn.clicked.connect(lambda: self.toggle_presentation())
-        self.pdf_btn.clicked.connect(self.export_pdf)
-        bar = QHBoxLayout()
-        self.period_label = QLabel("Period")
-        bar.addWidget(self.period_label)
-        bar.addWidget(self.period)
-        if self.show_sales:
-            bar.addWidget(QLabel("Department"))
-            bar.addWidget(self.dept)
-        if self.show_all:
-            bar.addWidget(QLabel("Salesperson"))
-            bar.addWidget(self.salesperson)
-        bar.addStretch(1)
-        bar.addWidget(self.present_btn)
-        bar.addWidget(self.pdf_btn)
-        self.layout_.addLayout(bar)
-        if not self.show_sales:
-            self.period.setVisible(False)
-            self.period_label.setVisible(False)
-
-        # Scrollable content -------------------------------------------------------------
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -117,17 +86,20 @@ class DashboardPage(Page):
         cur = ctx.currency
         specs = []
         if self.show_sales:
-            specs += [("net", f"Net sales excl. tax ({cur})", "Invoices"),
-                      ("invoices", "Invoices issued", "Invoices")]
+            specs += [("net", f"Net sales excl. tax ({cur})", "department"),
+                      ("invoices", "Invoices issued", "customer")]
             if c(Perm.VIEW_COSTS):
-                specs.append(("margin", f"Gross margin ({cur})", None))
-            specs.append(("outstanding", f"Outstanding ({cur})", "Invoices"))
+                specs.append(("margin", f"Gross margin ({cur})", "product"))
+            specs.append(("outstanding", f"Outstanding ({cur})", "customer"))
         if c(Perm.VIEW_STOCK):
             specs += [("stock", f"Stock value at cost ({cur})" if c(Perm.VIEW_COSTS) else "Units in stock",
-                       "Stock"),
-                      ("expiring", "Expiring soon", "Reports")]
+                       "warehouse"),
+                      ("expiring", "Expiring soon", "warehouse")]
         for i, (key, label, target) in enumerate(specs):
-            t = Tile(label, (lambda tg=target: navigate(tg)) if target and navigate else None)
+            arg = "owed" if key == "outstanding" else None
+            t = Tile(label, (lambda tg=target, a=arg: drill(tg, a)) if drill else None)
+            if drill:
+                t.setToolTip("Click for the breakdown")
             self.tiles[key] = t
             tiles.addWidget(t, 0, i)
         body.addLayout(tiles)
@@ -166,64 +138,58 @@ class DashboardPage(Page):
         self.todo: dict[str, Tile] = {}
         todo_specs = []
         if c(Perm.VIEW_SALES_ORDERS):
-            todo_specs += [("orders_awaiting_approval", "Orders awaiting approval", "Customer Orders"),
-                           ("orders_to_pick", "Orders to pick", "Customer Orders"),
-                           ("orders_to_dispatch", "Orders to dispatch", "Customer Orders")]
+            todo_specs += [("orders_awaiting_approval", "Orders awaiting approval"),
+                           ("orders_to_pick", "Orders to pick"),
+                           ("orders_to_dispatch", "Orders to dispatch")]
             if c(Perm.CREATE_INVOICES):
-                todo_specs.append(("orders_to_invoice", "Dispatched, not invoiced", "Customer Orders"))
+                todo_specs.append(("orders_to_invoice", "Dispatched, not invoiced"))
         if c(Perm.VIEW_PURCHASE_ORDERS):
-            todo_specs += [("pos_awaiting_approval", "POs awaiting approval", "Purchase Orders"),
-                           ("pos_to_receive", "POs to receive", "Purchase Orders")]
+            todo_specs += [("pos_awaiting_approval", "POs awaiting approval"),
+                           ("pos_to_receive", "POs to receive")]
         if c(Perm.VIEW_STOCK):
-            todo_specs += [("low_stock", "Products at/below reorder level", "Reports"),
-                           ("expired_on_hand", "Expired batches in stock", "Stock")]
-        for i, (key, label, target) in enumerate(todo_specs):
-            t = Tile(label, (lambda tg=target: navigate(tg)) if navigate else None)
+            todo_specs += [("low_stock", "Products at/below reorder level"),
+                           ("expired_on_hand", "Expired batches in stock")]
+        for i, (key, label) in enumerate(todo_specs):
+            t = Tile(label)
             t.setMinimumHeight(84)
             self.todo[key] = t
             todo.addWidget(t, i // 4, i % 4)
         body.addLayout(todo)
         body.addStretch(1)
-
-        esc = QShortcut(QKeySequence(Qt.Key_Escape), self)
-        esc.setContext(Qt.WidgetWithChildrenShortcut)
-        esc.activated.connect(lambda: self.presenting and self.toggle_presentation(False))
-        self._loaded_filters = False
         self._print_scope = ""
-        self.period.currentIndexChanged.connect(lambda _i: self.refresh())
-        self.dept.currentIndexChanged.connect(lambda _i: self.refresh())
-        self.salesperson.currentIndexChanged.connect(lambda _i: self.refresh())
 
     # ------------------------------------------------------------------------------
-    def _load_filters(self):
-        data = run_service(self, lambda s: (
-            [(d.name, d.id) for d in list_departments(s)],
-            [(u.full_name, u.id) for u in list_salespeople(s, include_inactive=True)]))
-        if data is None:
-            return
-        for combo, items, all_label in [(self.dept, data[0], "All departments"),
-                                        (self.salesperson, data[1], "All salespeople")]:
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem(all_label, None)
-            for text, val in items:
-                combo.addItem(text, val)
-            combo.blockSignals(False)
-        self._loaded_filters = True
-
     def money(self, v) -> str:
         return self.ctx.money(v)
 
+    def _click(self, kind: str, key: str):
+        """Bar click -> drill-down for the entity behind that bar."""
+        if not self.drill:
+            return None
+
+        def go(index: int, _series: int) -> None:
+            ids = self._ids.get(key, [])
+            if 0 <= index < len(ids):
+                self.drill(kind, ids[index])
+        return go
+
     def refresh(self):
-        if not self._loaded_filters:
-            self._load_filters()
+        f = self.filters()
         scale = 1.25 if self.presenting else 1.0
-        d = run_service(self, analytics.meeting_data, self.ctx.user, self.period.currentData(),
-                        self.dept.currentData() if self.show_sales else None,
-                        self.salesperson.currentData() if self.show_all else None)
+        d = run_service(self, analytics.meeting_data, self.ctx.user, f["period_key"],
+                        f["department_id"] if self.show_sales else None,
+                        f["salesperson_id"] if self.show_all else None, f["start"], f["end"])
         todo = run_service(self, reports.dashboard, self.ctx.user)
         if d is None:
             return
+        tops = {}
+        if self.show_sales:
+            for dim in ("salesperson", "product", "customer", "department"):
+                b = run_service(self, explore.breakdown, self.ctx.user, dim, f["period_key"], f["start"],
+                                f["end"], f["department_id"], f["salesperson_id"] if self.show_all else None)
+                tops[dim] = b.rows if b else []
+            self._dept_ids = {r.name: explore.row_key(r.id) for r in tops["department"]}
+        whs = run_service(self, explore.warehouses, self.ctx.user) if self.ctx.can(Perm.VIEW_STOCK) else None
         p = d.period
         who = self.ctx.user.full_name
         self._print_scope = (f"{p.label} ({fmt_date(p.start)} – {fmt_date(p.end)}), {d.scope_label}"
@@ -231,7 +197,9 @@ class DashboardPage(Page):
         if self.show_sales:
             self.headline.setText(
                 f"<b>{p.label}</b> &nbsp;<span style='color:#5F6B66'>{fmt_date(p.start)} – {fmt_date(p.end)}"
-                f" &nbsp;·&nbsp; {d.scope_label}</span>")
+                f" &nbsp;·&nbsp; {d.scope_label}</span>"
+                + ("<br><span style='color:#5F6B66; font-size:9.5pt'>Click any bar or figure to see "
+                   "the details behind it.</span>" if self.drill and not self.presenting else ""))
         else:
             self.headline.setText(f"Welcome, <b>{who}</b> <span style='color:#5F6B66'>"
                                   f"({self.ctx.user.role.label})</span>")
@@ -274,43 +242,59 @@ class DashboardPage(Page):
             series = [(name, d.monthly[name], SERIES[d.colour_order.index(name) % len(SERIES)])
                       for name in d.departments]
             has = any(any(v) for _n, v, _c in series)
+
+            def trend_click(_month: int, si: int) -> None:
+                if self.drill and 0 <= si < len(d.departments):
+                    self.drill("department", self._dept_ids.get(d.departments[si]))
             chart, unit = bar_chart(d.months, series, money=True, currency=cur, stacked=True,
-                                    font_scale=scale, fmt_full=full) if has else (None, "")
+                                    font_scale=scale, fmt_full=full,
+                                    on_click=trend_click if self.drill else None) if has else (None, "")
             rows = [[m] + [self.money(d.monthly[n][i]) for n in d.departments]
                     + [self.money(sum(d.monthly[n][i] for n in d.departments))]
                     for i, m in enumerate(d.months)]
             self.cards["trend"].set_chart(chart, unit, ["Month"] + d.departments + ["Total"],
                                           rows if has else [],
-                                          subtitle=f"Last 12 months to {fmt_date(p.end)}, net of tax · {unit}")
-        for key, items in [("people", d.by_salesperson), ("products", d.top_products),
-                           ("customers", d.top_customers)]:
-            if key in self.cards:
-                items = list(reversed(items))           # largest at the top
-                chart, unit = bar_chart([n for n, _ in items], [("Net sales", [v for _, v in items], SINGLE)],
-                                        money=True, currency=cur, horizontal=True, font_scale=scale,
-                                        fmt_full=full) if items else (None, "")
-                self.cards[key].set_chart(chart, unit, ["Name", f"Net sales ({cur})"],
-                                          money_rows(list(reversed(items)), lambda v: f"{v:,.0f}"),
-                                          subtitle=f"{p.label} · {unit}" if items else p.label)
+                                          subtitle=f"Last 12 months to {fmt_date(p.end)}, net of tax · {unit}",
+                                          clickable=bool(self.drill))
+        for key, dim in [("people", "salesperson"), ("products", "product"), ("customers", "customer")]:
+            if key not in self.cards:
+                continue
+            top = [r for r in tops.get(dim, []) if r.net > 0][:12 if key == "people" else 10]
+            items = list(reversed(top))           # largest at the top
+            self._ids[key] = [explore.row_key(r.id) for r in items]
+            chart, unit = bar_chart([r.name for r in items], [("Net sales", [r.net for r in items], SINGLE)],
+                                    money=True, currency=cur, horizontal=True, font_scale=scale,
+                                    fmt_full=full, on_click=self._click(dim, key)) if items else (None, "")
+            self.cards[key].set_chart(chart, unit, ["Name", f"Net sales ({cur})"],
+                                      [[r.name, f"{r.net:,.0f}"] for r in top],
+                                      subtitle=f"{p.label} · {unit}" if items else p.label,
+                                      clickable=bool(self.drill))
         if "ageing" in self.cards:
             cats = [n for n, _ in d.ageing]
             vals = [v for _, v in d.ageing]
             has = any(vals)
-            chart, unit = _ageing_chart(cats, vals, cur, scale, full) if has else (None, "")
+            chart, unit = _ageing_chart(cats, vals, cur, scale, full,
+                                        (lambda: self.drill("customer", "owed")) if self.drill else None) \
+                if has else (None, "")
             self.cards["ageing"].set_chart(chart, unit, ["Age", f"Amount ({cur})"],
                                            money_rows(d.ageing, lambda v: f"{v:,.0f}") if has else [],
-                                           subtitle=f"Unpaid balances today · {unit}" if has else "Nothing owed")
-        if "warehouses" in self.cards:
-            items = list(reversed(d.stock_by_warehouse))
-            money = d.show_costs
-            chart, unit = bar_chart([n.split(" (")[0] for n, _ in items],
-                                    [("Stock", [v for _, v in items], SINGLE)], money=money,
+                                           subtitle=f"Unpaid balances today · {unit}" if has else "Nothing owed",
+                                           clickable=bool(self.drill))
+        if "warehouses" in self.cards and whs:
+            wrows, money, _cur, _days = whs
+            items = list(reversed(wrows))
+            self._ids["warehouses"] = [w.id for w in items]
+            val = (lambda w: w.value) if money else (lambda w: w.units)
+            chart, unit = bar_chart([w.name.split(" (")[0] for w in items],
+                                    [("Stock", [val(w) for w in items], SINGLE)], money=money,
                                     currency=cur, horizontal=True, font_scale=scale,
-                                    fmt_full=full if money else (lambda v: f"{v:,.0f} units"))
+                                    fmt_full=full if money else (lambda v: f"{v:,.0f} units"),
+                                    on_click=self._click("warehouse", "warehouses"))
             self.cards["warehouses"].set_chart(
                 chart, unit, ["Warehouse", f"Value at cost ({cur})" if money else "Units"],
-                [[n, f"{v:,.0f}"] for n, v in d.stock_by_warehouse],
-                subtitle=("Value at cost · " if money else "Units on hand · ") + unit + " · now")
+                [[w.name, f"{val(w):,.0f}"] for w in wrows],
+                subtitle=("Value at cost · " if money else "Units on hand · ") + unit + " · now",
+                clickable=bool(self.drill))
 
         if todo is not None:
             alerts = {"expired_on_hand", "low_stock"}
@@ -318,70 +302,15 @@ class DashboardPage(Page):
                 v = getattr(todo, key)
                 tile.set(f"{v:,}", alert=key in alerts and bool(v))
 
-    # -- meeting tools ------------------------------------------------------------------
-    def toggle_presentation(self, on: bool | None = None):
-        self.presenting = (not self.presenting) if on is None else on
-        self.present_btn.setText("Exit presentation" if self.presenting else "Presentation mode")
-        if self.present:
-            self.present(self.presenting)
-        size = "26pt" if self.presenting else ""
-        self.content.setStyleSheet(f"#CardValue {{ font-size: {size}; }}" if size else "")
-        self.refresh()
+    def set_presenting(self, on: bool) -> None:
+        self.presenting = on
+        self.content.setStyleSheet("#CardValue { font-size: 26pt; }" if on else "")
 
-    def export_pdf(self):
-        default = f"Dashboard_{dt.date.today():%Y-%m-%d}.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Export dashboard", default, "PDF files (*.pdf)")
-        if path:
-            self.render_pdf(path)
-
-    def render_pdf(self, path: str) -> None:
-        """Landscape A4 PDF of the dashboard, split across pages if needed."""
-        writer = QPdfWriter(path)
-        writer.setPageSize(QPageSize(QPageSize.A4))
-        writer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape,
-                                         QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter))
-        writer.setResolution(150)
-        writer.setTitle("Dashboard")
-        cards = list(self.cards.values())
-        for c in cards:
-            c.table_btn.setVisible(False)
-        pix = self.content.grab()
-        for c in cards:
-            c.table_btn.setVisible(True)
-        # Page breaks may only fall where a row of tiles/charts starts, never through one.
-        boxes = [w for w in self.content.findChildren(QFrame) if w.objectName() == "Card" and w.isVisible()]
-        tops = sorted({w.mapTo(self.content, w.rect().topLeft()).y() - 6 for w in boxes})
-        painter = QPainter(writer)
-        page = writer.pageLayout().paintRectPixels(writer.resolution())
-        page = QRect(0, 0, page.width(), page.height())
-        header_h = 60
-        f = QFont()
-        f.setPointSize(12)
-        f.setBold(True)
-        scale = page.width() / max(pix.width(), 1)
-        slice_h = int((page.height() - header_h) / scale)
-        y = 0
-        first = True
-        while y < pix.height():
-            if not first:
-                writer.newPage()
-            painter.setFont(f)
-            painter.drawText(QRect(0, 0, page.width(), header_h), Qt.AlignLeft | Qt.AlignVCenter,
-                             f"{self.ctx.company_name} – Dashboard – {self._print_scope} – "
-                             f"printed {dt.date.today():%d %b %Y}")
-            end = y + slice_h
-            if end < pix.height():
-                fits = [t for t in tops if y < t <= end]
-                end = max(fits) if fits else end
-            end = min(end, pix.height())
-            part = pix.copy(0, y, pix.width(), end - y)
-            painter.drawPixmap(QRect(0, header_h, page.width(), int(part.height() * scale)), part)
-            y = end
-            first = False
-        painter.end()
+    def pdf_header(self) -> str:
+        return f"{self.ctx.company_name} – Overview – {self._print_scope}"
 
 
-def _ageing_chart(cats, vals, cur, scale, full):
+def _ageing_chart(cats, vals, cur, scale, full, on_click=None):
     """Receivables age buckets: one hue ramp, light (not yet due) -> dark (oldest).
 
     QBarSet colours a whole set, so each bucket gets its own set holding a single
@@ -407,10 +336,13 @@ def _ageing_chart(cats, vals, cur, scale, full):
 
         def on_hover(state, _index, _c=c, _v=v):
             if state:
-                QToolTip.showText(QCursor.pos(), f"{_c}\n{full(float(_v))}")
+                QToolTip.showText(QCursor.pos(), f"{_c}\n{full(float(_v))}"
+                                  + ("\nClick to see who owes it" if on_click else ""))
             else:
                 QToolTip.hideText()
         bs.hovered.connect(on_hover)
+        if on_click:
+            bs.clicked.connect(lambda _i: on_click())
         stacked.append(bs)
     stacked.setBarWidth(0.62)
     chart.addSeries(stacked)

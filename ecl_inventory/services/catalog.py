@@ -182,7 +182,7 @@ def save_supplier(session: Session, user: CurrentUser, data: dict, supplier_id: 
 # --- Warehouses -------------------------------------------------------------
 
 def list_warehouses(session: Session, include_inactive: bool = False) -> list[Warehouse]:
-    q = select(Warehouse).order_by(Warehouse.code)
+    q = select(Warehouse).order_by(Warehouse.is_official.desc(), Warehouse.code)
     if not include_inactive:
         q = q.where(Warehouse.active.is_(True))
     return list(session.scalars(q))
@@ -197,9 +197,29 @@ def save_warehouse(session: Session, user: CurrentUser, data: dict, warehouse_id
     }
     if "active" in data:
         clean["active"] = bool(data["active"])
+    if "is_official" in data:
+        clean["is_official"] = bool(data["is_official"])
     _unique(session, Warehouse, Warehouse.code, clean["code"], warehouse_id, "Warehouse code")
+    existing_official = session.scalars(select(Warehouse).where(Warehouse.is_official.is_(True))).first()
     if warehouse_id:
         wh = get_or_404(session, Warehouse, warehouse_id)
+        was_official = wh.is_official
+    else:
+        wh, was_official = None, False
+        if existing_official is None:
+            clean["is_official"] = True   # the first warehouse is always the official one
+    official = clean.get("is_official", was_official)
+    if official and clean.get("active") is False:
+        raise ValidationError("The official warehouse cannot be made inactive. "
+                              "Mark another warehouse as official first.")
+    if was_official and not official:
+        raise ValidationError("There must be one official warehouse. To change it, edit the "
+                              "other warehouse and tick 'Official warehouse'.")
+    if official and existing_official is not None and existing_official is not wh:
+        existing_official.is_official = False      # only one official warehouse at a time
+        session.flush()
+        audit(session, user, "update", "warehouse", existing_official.id, "no longer official")
+    if wh is not None:
         changed = _apply(wh, clean, list(clean))
         audit(session, user, "update", "warehouse", wh.id, ", ".join(changed))
     else:
@@ -208,6 +228,10 @@ def save_warehouse(session: Session, user: CurrentUser, data: dict, warehouse_id
         session.flush()
         audit(session, user, "create", "warehouse", wh.id, wh.code)
     return wh
+
+
+def official_warehouse(session: Session) -> Warehouse | None:
+    return session.scalars(select(Warehouse).where(Warehouse.is_official.is_(True))).first()
 
 
 # --- Company settings -------------------------------------------------------

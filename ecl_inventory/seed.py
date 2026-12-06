@@ -51,10 +51,16 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         users.create_user(session, admin, username=uname, full_name=full, role=role,
                           password=DEMO_PASSWORD, must_change_password=False)
 
-    ygn = catalog.save_warehouse(session, admin, {"code": "YGN", "name": "Yangon Main Warehouse",
-                                                  "address": "Hlaing Tharyar Industrial Zone, Yangon"})
-    mdy = catalog.save_warehouse(session, admin, {"code": "MDY", "name": "Mandalay Depot",
-                                                  "address": "Chan Mya Thazi, Mandalay"})
+    # Three warehouses, all in North Dagon; WH1 is the official (registered) warehouse.
+    wh1 = catalog.save_warehouse(session, admin, {
+        "code": "WH1", "name": "Official Warehouse", "is_official": True,
+        "address": "[Address], North Dagon Township\nYangon"})
+    wh2 = catalog.save_warehouse(session, admin, {
+        "code": "WH2", "name": "Warehouse 2",
+        "address": "[Address], North Dagon Township\nYangon"})
+    wh3 = catalog.save_warehouse(session, admin, {
+        "code": "WH3", "name": "Warehouse 3",
+        "address": "[Address], North Dagon Township\nYangon"})
 
     products = [
         ("PCM500", "Paracetamol", "Paracetamol", "500 mg", "Tablet", "10 x 10 tablets", "Analgesic", "Generic Pharma Ltd", 4500, 3200, 0, 100),
@@ -98,7 +104,7 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
 
     t = today()
     # Purchase orders -> received stock with batches/expiry
-    po1 = purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=ygn.id, lines=[
+    po1 = purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=wh1.id, lines=[
         purchasing.POLineInput(pmap["PCM500"].id, 400, 3200),
         purchasing.POLineInput(pmap["AMX500"].id, 200, 9000),
         purchasing.POLineInput(pmap["CTZ10"].id, 150, 3600),
@@ -112,7 +118,7 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         purchasing.ReceiptInput(l[pmap["CTZ10"].id], 150, "CTZ2402", t + dt.timedelta(days=75)),
     ])
 
-    po2 = purchasing.save_purchase_order(session, admin, supplier_id=sup2.id, warehouse_id=ygn.id, lines=[
+    po2 = purchasing.save_purchase_order(session, admin, supplier_id=sup2.id, warehouse_id=wh1.id, lines=[
         purchasing.POLineInput(pmap["MET500"].id, 300, 6100),
         purchasing.POLineInput(pmap["AML5"].id, 200, 4100),
         purchasing.POLineInput(pmap["ORS"].id, 80, 11000),
@@ -126,19 +132,19 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         purchasing.ReceiptInput(l[pmap["ORS"].id], 80, "ORS2403", t + dt.timedelta(days=200)),
     ])  # VITC + rest of AML outstanding -> partially received
 
-    purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=mdy.id, lines=[
+    purchasing.save_purchase_order(session, admin, supplier_id=sup1.id, warehouse_id=wh3.id, lines=[
         purchasing.POLineInput(pmap["PCM500"].id, 200, 3200),
         purchasing.POLineInput(pmap["SAN500"].id, 50, 4800),
     ], expected_date=t + dt.timedelta(days=14))  # left as draft for the manager to approve
 
-    # Move some paracetamol to Mandalay
+    # Move some paracetamol to Warehouse 2
     from .services import inventory
     lvl = next(r for r in inventory.list_stock(session, admin, search="PCM2409"))
-    inventory.transfer_stock(session, admin, lvl.stock_level_id, mdy.id, 60, "Replenish Mandalay depot")
+    inventory.transfer_stock(session, admin, lvl.stock_level_id, wh2.id, 60, "Move overflow stock to WH2")
 
     # Sales orders in each workflow state
     def order(cust, lines, ref=""):
-        return sales.save_order(session, admin, customer_id=cmap[cust].id, warehouse_id=ygn.id,
+        return sales.save_order(session, admin, customer_id=cmap[cust].id, warehouse_id=wh1.id,
                                 lines=[sales.SOLineInput(pmap[s].id, q, d) for s, q, d in lines],
                                 customer_ref=ref)
 

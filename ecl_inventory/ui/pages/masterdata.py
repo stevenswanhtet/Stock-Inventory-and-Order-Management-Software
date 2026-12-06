@@ -216,12 +216,19 @@ class WarehousesPage(_MasterPage):
     entity = "Warehouse"
 
     def columns(self):
-        return [Column("Code"), Column("Name"), Column("Address", stretch=True), Column("Active")]
+        return [Column("Code"), Column("Name"), Column("Address", stretch=True), Column("Official"),
+                Column("Active")]
 
     def fields(self):
-        return [Field("code", "Code", required=True, hint="Short code, e.g. YGN"),
+        return [Field("code", "Code", required=True, hint="Short code, e.g. WH1"),
                 Field("name", "Name", required=True), Field("address", "Address", "multiline"),
+                Field("is_official", "Official warehouse", "bool",
+                      hint="The registered warehouse. Only one can be official; it is the default "
+                           "for new orders and purchase orders."),
                 Field("active", "Active", "bool")]
+
+    def defaults(self, s):
+        return {"active": True, "is_official": False}
 
     def save(self, s, vals, obj_id):
         return catalog.save_warehouse(s, self.ctx.user, vals, obj_id)
@@ -229,7 +236,8 @@ class WarehousesPage(_MasterPage):
     def refresh(self):
         text = self.search.text().lower()
         rows = run_service(self, lambda s: [
-            (w.id, [w.code, w.name, " ".join(w.address.split()), "Yes" if w.active else "No"])
+            (w.id, [w.code, w.name, " ".join(w.address.split()), "Yes" if w.is_official else "",
+                    "Yes" if w.active else "No"])
             for w in catalog.list_warehouses(s, self.show_inactive.isChecked())
             if not text or text in f"{w.code} {w.name}".lower()])
         if rows is not None:

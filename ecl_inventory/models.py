@@ -106,7 +106,14 @@ class Warehouse(Base):
     code: Mapped[str] = mapped_column(String(20), unique=True)
     name: Mapped[str] = mapped_column(String(120))
     address: Mapped[str] = mapped_column(Text, default="")
+    # The officially registered/licensed warehouse. Exactly one should be set; it is
+    # listed first and is the default for new orders and purchase orders.
+    is_official: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    @property
+    def label(self) -> str:
+        return f"{self.code} - {self.name}" + (" (official)" if self.is_official else "")
 
 
 class Product(Base):

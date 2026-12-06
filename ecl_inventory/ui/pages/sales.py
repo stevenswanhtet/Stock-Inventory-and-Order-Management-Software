@@ -87,7 +87,7 @@ class SalesOrderDialog(QDialog):
     def _load(self, s):
         custs = [(f"{c.code} - {c.name}", c.id, c.delivery_address or c.billing_address)
                  for c in catalog.list_customers(s, self.ctx.user)]
-        whs = [(f"{w.code} - {w.name}", w.id) for w in catalog.list_warehouses(s)]
+        whs = [(w.label, w.id) for w in catalog.list_warehouses(s)]
         prods = _products(s, self.ctx.user)
         order = None
         if self.order_id:

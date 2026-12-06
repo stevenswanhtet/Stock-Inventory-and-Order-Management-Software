@@ -54,7 +54,7 @@ class StockPage(Page):
         self._warehouses_loaded = False
 
     def _load_warehouses(self):
-        whs = run_service(self, lambda s: [(f"{w.code} - {w.name}", w.id)
+        whs = run_service(self, lambda s: [(w.label, w.id)
                                            for w in catalog.list_warehouses(s)]) or []
         self.warehouse.blockSignals(True)
         current = self.warehouse.currentData()
@@ -149,7 +149,7 @@ class StockPage(Page):
         form.addRow("Batch", QLabel(f"{row.batch_no} (expires {fmt_date(row.expiry_date)})"))
         form.addRow("From", QLabel(f"{row.warehouse}  -  {row.available} available"))
         dest = QComboBox()
-        for text, wid in run_service(self, lambda s: [(f"{w.code} - {w.name}", w.id)
+        for text, wid in run_service(self, lambda s: [(w.label, w.id)
                                                       for w in catalog.list_warehouses(s)]) or []:
             if wid != row.warehouse_id:
                 dest.addItem(text, wid)

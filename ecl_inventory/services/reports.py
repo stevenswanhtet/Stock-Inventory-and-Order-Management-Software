@@ -94,7 +94,8 @@ def stock_summary(session: Session, user: CurrentUser) -> tuple[list[str], list[
     """On-hand per product per warehouse, with cost valuation."""
     require(user, Perm.VIEW_STOCK_REPORTS)
     warehouses = [w.code for w in session.scalars(
-        select(Warehouse).where(Warehouse.active.is_(True)).order_by(Warehouse.code))]
+        select(Warehouse).where(Warehouse.active.is_(True))
+        .order_by(Warehouse.is_official.desc(), Warehouse.code))]
     products = {p.id: ProductStock(p.id, p.sku, p.display_name, p.unit, p.reorder_level)
                 for p in session.scalars(select(Product).where(Product.active.is_(True))
                                          .order_by(Product.name))}

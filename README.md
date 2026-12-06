@@ -3,7 +3,7 @@
 A Windows desktop application for a pharmaceutical distributor. Every user works on one shared, live PostgreSQL database. Each user has a role, and the role decides which screens and actions they can use.
 
 * **Batch and expiry tracking.** Stock is held per product, batch and warehouse. Orders take the batch that expires first (first-expiry-first-out). Expired stock is never sold.
-* **Several warehouses**, with transfers between them.
+* **Several warehouses** (set up for three in North Dagon), with transfers between them. One is marked as the **official** (registered) warehouse: it is listed first and is the default for new orders and purchase orders. There is always exactly one official warehouse, and it cannot be made inactive.
 * **Purchasing:** suppliers, purchase orders, approval, and goods receiving that records the batch number and expiry date.
 * **Customer orders:** Draft → Approved (stock reserved) → Picked → Dispatched → Invoiced.
 * **Invoice PDFs** with your logo, batch and expiry on every line, commercial tax, the amount in words, bank details and signature blocks.
@@ -77,7 +77,7 @@ With no server configured, the app uses a local SQLite file, so you can try it o
    psql "postgresql://ecl_owner@<server>:5432/ecl_inventory" -v app_password="'<APP_PASSWORD>'" -f deploy/app_role.sql
    ```
 4. **Install the app on each PC** (see below). On the sign-in screen, click **Database connection settings…** and enter the server address, database `ecl_inventory`, user `ecl_app` and the app password. Click **Test connection**, then **Save**. The setting is stored in `%APPDATA%\EucalyptusInventory\config.ini`.
-5. Sign in as **admin**. Fill in **Company Settings** (address, tax ID, bank details and so on; placeholders are in square brackets). Then create the warehouses, users, products, customers and suppliers.
+5. Sign in as **admin**. On **Warehouses**, create the three North Dagon warehouses and tick **Official warehouse** on the registered one. Fill in **Company Settings** (address, tax ID, bank details and so on; placeholders are in square brackets). Then create the warehouses, users, products, customers and suppliers.
 
 Alternatively, deployment can set the connection with the `ECL_DATABASE_URL` environment variable.
 

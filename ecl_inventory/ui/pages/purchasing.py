@@ -79,7 +79,7 @@ class PurchaseOrderDialog(QDialog):
 
     def _load(self, s):
         sups = [(f"{x.code} - {x.name}", x.id) for x in catalog.list_suppliers(s, self.ctx.user)]
-        whs = [(f"{w.code} - {w.name}", w.id) for w in catalog.list_warehouses(s)]
+        whs = [(w.label, w.id) for w in catalog.list_warehouses(s)]
         prods = _products(s, self.ctx.user)
         po = None
         if self.po_id:

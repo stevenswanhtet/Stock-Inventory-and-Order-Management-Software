@@ -303,3 +303,27 @@ def test_dashboard_and_reports(world):
     assert "YGN" in whs and next(r for r in rows if r.sku == "PCM").on_hand == 5
     with pytest.raises(PermissionDenied):
         run(reports.aged_receivables, w["warehouse"])
+
+
+def test_single_official_warehouse(world):
+    from ecl_inventory.models import Warehouse
+    from ecl_inventory.services import catalog
+    w = world
+    with db.session_scope() as s:
+        # the first warehouse created (YGN) became official automatically
+        assert catalog.official_warehouse(s).code == "YGN"
+        assert catalog.list_warehouses(s)[0].code == "YGN"
+    run(catalog.save_warehouse, w["admin"], {"code": "MDY", "name": "Mandalay", "is_official": True},
+        w["mdy"])
+    with db.session_scope() as s:
+        assert [x.code for x in s.scalars(select(Warehouse).where(Warehouse.is_official))] == ["MDY"]
+        assert catalog.list_warehouses(s)[0].code == "MDY"
+    with pytest.raises(ValidationError):   # cannot leave the company without an official warehouse
+        run(catalog.save_warehouse, w["admin"], {"code": "MDY", "name": "Mandalay", "is_official": False},
+            w["mdy"])
+    with pytest.raises(ValidationError):   # official warehouse cannot be deactivated
+        run(catalog.save_warehouse, w["admin"], {"code": "MDY", "name": "Mandalay", "active": False},
+            w["mdy"])
+    with pytest.raises(PermissionDenied):
+        run(catalog.save_warehouse, w["sales"], {"code": "YGN", "name": "Yangon", "is_official": True},
+            w["ygn"])

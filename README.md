@@ -12,6 +12,8 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 * **Invoice PDFs** with your logo, batch and expiry on every line, commercial tax, the amount in words, bank details and signature blocks.
 * **Payment tracking:** Unpaid, Partly Paid, Paid or Overdue, plus an aged-receivables report.
 * **Meeting dashboard:** sales trend by department, sales by salesperson, top products and customers, money owed by age, and stock by warehouse. Filter by period, department and salesperson. **Presentation mode** shows it full screen for a meeting (Esc to exit); **Export PDF** makes a landscape handout. Every chart has a **Table** button with the exact figures.
+* **EOS Dashboard app:** a separate, read-only app for Managers and Admins that opens straight to the dashboard. It uses the same live database and the same logins; nothing in it can change records. It refreshes every 5 minutes, so it suits a meeting-room screen.
+* **Training database:** a practice copy filled with clearly marked sample records. Both apps show an amber "TRAINING DATABASE" strip so it is never mistaken for live data.
 * **Reports and CSV export:** stock summary, low stock, expiry, receivables, and sales by product, customer, salesperson or department.
 * **Audit log.** Every change is recorded with who made it and when. The stock ledger and audit log are append-only at database level.
 
@@ -41,12 +43,13 @@ A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 | Invoices & payments | ✔ | ✔ | ✔ | |
 | New invoice form (deducts stock) | ✔ | ✔ | ✔ | |
 | Sales figures | all | all | own only | |
+| EOS Dashboard app | ✔ | ✔ | | |
 | Stock reports | ✔ | ✔ | ✔ | ✔ |
 | Financial reports, cost & stock value | ✔ | ✔ | | |
 
 The roles are defined in `ecl_inventory/security.py` (`ROLE_PERMISSIONS`). Every action is checked in the business-logic layer as well as hidden in the interface.
 
-## Try it on one PC (demo data)
+## Try it on one PC (training data)
 
 Requires Python 3.11 or newer.
 
@@ -55,16 +58,18 @@ python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 python -m ecl_inventory init-db --admin-password Admin12345 --demo
-python -m ecl_inventory
+python -m ecl_inventory              # main app
+python -m ecl_inventory dashboard    # EOS Dashboard app
 ```
 
-With no server configured, the app uses a local SQLite file, so you can try it on one PC. Demo logins:
+With no server configured, the app uses a local SQLite file, so you can try it on one PC. In the installed app, the same training data is offered on the first-run screen ("Fill with training data"). Training logins:
 
 | Username | Password | Role |
 |---|---|---|
 | admin | Admin12345 | Admin |
 | manager | Demo12345 | Manager |
-| sales, sales2, sales3 | Demo12345 | Sales |
+| rico1, rico2 | Demo12345 | Sales (Ri and Co) |
+| euc1, euc2 | Demo12345 | Sales (Eucalyptus) |
 | warehouse | Demo12345 | Warehouse |
 
 ## Going live (shared database)
@@ -74,6 +79,8 @@ Step-by-step instructions for a managed cloud database (DigitalOcean or AWS, Sin
 1. Create a managed PostgreSQL database named `ecl_inventory` and allow only the offices' IP addresses.
 2. On the administrator's PC run `EucalyptusInventoryAdmin.exe setup-live --owner-url "<owner connection>"`. This creates the tables, the first Admin, the departments and warehouses, and a restricted `ecl_app` login for staff PCs.
 3. On each PC, click **Database connection settings…** on the sign-in screen and enter the server, database `ecl_inventory`, user `ecl_app`, its password and SSL mode `require`.
+
+For a shared practice database, create a second database (for example `ecl_training`) on the same server and run `setup-live --demo` against it; staff switch between the two with **Database connection settings…**.
 
 After installing a new version, run `EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"` once.
 

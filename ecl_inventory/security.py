@@ -64,6 +64,7 @@ class Perm(str, enum.Enum):
     VIEW_AUDIT_LOG = "view_audit_log"
     VIEW_SALES_PERFORMANCE = "view_sales_performance"   # own figures unless VIEW_ALL_SALES
     VIEW_ALL_SALES = "view_all_sales"                   # every salesperson's figures
+    USE_DASHBOARD_APP = "use_dashboard_app"             # separate read-only EOS Dashboard app
 
 
 _ALL = frozenset(Perm)

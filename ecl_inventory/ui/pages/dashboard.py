@@ -55,7 +55,7 @@ class Tile(QFrame):
 class DashboardPage(Page):
     title = "Dashboard"
 
-    def __init__(self, ctx, navigate: Callable[[str], None],
+    def __init__(self, ctx, navigate: Callable[[str], None] | None,
                  present: Callable[[bool], None] | None = None, parent=None):
         super().__init__(ctx, parent)
         self.navigate = navigate
@@ -127,7 +127,7 @@ class DashboardPage(Page):
                        "Stock"),
                       ("expiring", "Expiring soon", "Reports")]
         for i, (key, label, target) in enumerate(specs):
-            t = Tile(label, (lambda tg=target: navigate(tg)) if target else None)
+            t = Tile(label, (lambda tg=target: navigate(tg)) if target and navigate else None)
             self.tiles[key] = t
             tiles.addWidget(t, 0, i)
         body.addLayout(tiles)
@@ -178,7 +178,7 @@ class DashboardPage(Page):
             todo_specs += [("low_stock", "Products at/below reorder level", "Reports"),
                            ("expired_on_hand", "Expired batches in stock", "Stock")]
         for i, (key, label, target) in enumerate(todo_specs):
-            t = Tile(label, lambda tg=target: navigate(tg))
+            t = Tile(label, (lambda tg=target: navigate(tg)) if navigate else None)
             t.setMinimumHeight(84)
             self.todo[key] = t
             todo.addWidget(t, i // 4, i % 4)
@@ -270,7 +270,9 @@ class DashboardPage(Page):
 
         # charts
         if "trend" in self.cards:
-            series = [(name, d.monthly[name], SERIES[i]) for i, name in enumerate(d.departments)]
+            # colour follows the department, not its position, so filters never repaint it
+            series = [(name, d.monthly[name], SERIES[d.colour_order.index(name) % len(SERIES)])
+                      for name in d.departments]
             has = any(any(v) for _n, v, _c in series)
             chart, unit = bar_chart(d.months, series, money=True, currency=cur, stacked=True,
                                     font_scale=scale, fmt_full=full) if has else (None, "")

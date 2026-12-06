@@ -67,7 +67,9 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pyinstaller packaging/ecl_inventory.spec --noconfirm
       - name: Zip the app (ditto keeps the bundle's links and permissions)
-        run: ditto -c -k --keepParent dist/EucalyptusInventory.app EucalyptusInventory-mac.zip
+        run: |
+          mkdir mac && mv dist/EucalyptusInventory.app "dist/EOS Dashboard.app" mac/
+          ditto -c -k --keepParent mac EucalyptusInventory-mac.zip
       - uses: actions/upload-artifact@v4
         with:
           name: EucalyptusInventory-mac

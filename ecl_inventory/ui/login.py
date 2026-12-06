@@ -11,7 +11,7 @@ from sqlalchemy import inspect, text
 
 from .. import db
 from ..config import APP_VERSION, get_database_url, resource_path, save_database_url
-from ..security import CurrentUser
+from ..security import CurrentUser, Perm
 from ..services import users
 from ..services.common import ServiceError
 from .widgets import primary_button, show_error
@@ -144,6 +144,11 @@ class FirstRunDialog(QDialog):
         form.addRow("Full name", self.full)
         form.addRow("Password", self.pw)
         form.addRow("Confirm password", self.pw2)
+        from PySide6.QtWidgets import QCheckBox
+        self.training = QCheckBox("Fill with training data (sample records for practice)")
+        self.training.setToolTip("Adds sample staff, products, customers and a year of sales. "
+                                 "Use only for a practice database, never the live one.")
+        form.addRow(self.training)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Create database && admin")
         bb.accepted.connect(self._go)
@@ -157,16 +162,23 @@ class FirstRunDialog(QDialog):
         from ..seed import bootstrap
         try:
             db.create_schema()
+            from ..seed import DEMO_PASSWORD, DEMO_STAFF, load_demo_data
             with db.session_scope() as s:
-                bootstrap(s, self.username.text(), self.pw.text(),
-                          self.full.text().strip() or "System Administrator")
+                admin = bootstrap(s, self.username.text(), self.pw.text(),
+                                  self.full.text().strip() or "System Administrator")
+                if self.training.isChecked():
+                    load_demo_data(s, admin)
         except ServiceError as exc:
             QMessageBox.warning(self, "Cannot create admin", str(exc))
             return
         except Exception as exc:  # noqa: BLE001
             show_error(self, "Setup failed", exc)
             return
-        QMessageBox.information(self, "Ready", "Setup complete. Please log in.")
+        msg = "Setup complete. Please log in."
+        if self.training.isChecked():
+            msg += ("\n\nTraining logins (password " + DEMO_PASSWORD + "):\n"
+                    + "\n".join(f"  {u}  –  {n}" for u, n, _r in DEMO_STAFF))
+        QMessageBox.information(self, "Ready", msg)
         self.accept()
 
 
@@ -211,10 +223,14 @@ class ChangePasswordDialog(QDialog):
 
 
 class LoginDialog(QDialog):
-    def __init__(self, parent=None):
+    """``dashboard=True``: sign-in for the separate EOS Dashboard app. It never sets up or
+    upgrades the database, and only users allowed to use the dashboard app get in."""
+
+    def __init__(self, parent=None, dashboard: bool = False):
         super().__init__(parent)
         self.user: CurrentUser | None = None
-        self.setWindowTitle("Eucalyptus Co.Ltd - Sign in")
+        self.dashboard = dashboard
+        self.setWindowTitle("EOS Dashboard - Sign in" if dashboard else "Eucalyptus Co.Ltd - Sign in")
         self.setFixedWidth(400)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(32, 24, 32, 20)
@@ -223,7 +239,7 @@ class LoginDialog(QDialog):
             120, Qt.SmoothTransformation))
         logo.setAlignment(Qt.AlignCenter)
         lay.addWidget(logo)
-        title = QLabel("Inventory & Order Management")
+        title = QLabel("EOS Dashboard" if dashboard else "Inventory & Order Management")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-size: 13pt; font-weight: 600; color: #0B3D24; margin: 8px 0 14px 0;")
         lay.addWidget(title)
@@ -283,7 +299,8 @@ class LoginDialog(QDialog):
             db.check_schema()
             return True
         except db.SchemaMismatch as exc:
-            if db.is_local_sqlite() and (db.database_version() or 0) < db.SCHEMA_VERSION:
+            if (not self.dashboard and db.is_local_sqlite()
+                    and (db.database_version() or 0) < db.SCHEMA_VERSION):
                 # The local demo database belongs to this PC: upgrade it in place.
                 db.upgrade_schema()
                 return True
@@ -294,7 +311,10 @@ class LoginDialog(QDialog):
         self.error.clear()
         try:
             if self._needs_setup():
-                if FirstRunDialog(self).exec():
+                if self.dashboard:
+                    self.error.setText("This database has not been set up yet. Open the main "
+                                       "Inventory app first.")
+                elif FirstRunDialog(self).exec():
                     self.password.clear()
                 return
             if not self._schema_ok():
@@ -311,6 +331,11 @@ class LoginDialog(QDialog):
             self.error.setText("Cannot reach the database. Check your network connection or "
                                "click 'Connection...'.")
             show_error(self, "Database connection failed", exc)
+            return
+        if self.dashboard and not self.user.can(Perm.USE_DASHBOARD_APP):
+            self.user = None
+            self.error.setText("The EOS Dashboard is for Managers and Admins. Please use the main "
+                               "Inventory app, where you can see your own figures.")
             return
         if forced and not ChangePasswordDialog(self.user, forced=True, parent=self).exec():
             self.user = None

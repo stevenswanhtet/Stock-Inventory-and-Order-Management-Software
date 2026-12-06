@@ -1,7 +1,7 @@
 ; Inno Setup script - builds EucalyptusInventory-Setup-<version>.exe
 ; Build the PyInstaller folder first, then:  iscc packaging\installer.iss
 #define AppName "Eucalyptus Inventory"
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define AppPublisher "Eucalyptus Co.Ltd"
 #define AppExe "EucalyptusInventory.exe"
 
@@ -30,8 +30,10 @@ Source: "..\dist\EucalyptusInventory\*"; DestDir: "{app}"; Flags: recursesubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\EOS Dashboard"; Filename: "{app}\EOSDashboard.exe"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\EOS Dashboard"; Filename: "{app}\EOSDashboard.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent

@@ -67,6 +67,8 @@ class CompanySettings(Base):
     expiry_warning_days: Mapped[int] = mapped_column(Integer, default=90)
     min_shelf_life_days: Mapped[int] = mapped_column(Integer, default=0)
     logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # Practice database with sample records: both apps show a "TRAINING" banner.
+    training_mode: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class SchemaInfo(Base):

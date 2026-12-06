@@ -41,7 +41,21 @@ extra = [] if MAC else [EXE(
     console=True,
     upx=False,
 )]
-coll = COLLECT(exe, *extra, a.binaries, a.datas, strip=False, upx=False, name="EucalyptusInventory")
+# The separate read-only dashboard app for Managers and Admins (same code, chosen by name).
+dash = EXE(
+    pyz, a.scripts, [],
+    exclude_binaries=True,
+    name="EOSDashboard",
+    icon=icon,
+    console=False,
+    upx=False,
+)
+if MAC:
+    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="EucalyptusInventory")
+    coll_dash = COLLECT(dash, a.binaries, a.datas, strip=False, upx=False, name="EOSDashboard")
+else:   # Windows: everything in one folder, so the installer gives both a Start menu entry
+    coll = COLLECT(exe, *extra, dash, a.binaries, a.datas, strip=False, upx=False,
+                   name="EucalyptusInventory")
 if MAC:
     app = BUNDLE(
         coll,
@@ -50,7 +64,19 @@ if MAC:
         bundle_identifier="com.eucalyptus.inventory",
         info_plist={
             "CFBundleDisplayName": "Eucalyptus Inventory",
-            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleShortVersionString": "1.2.0",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+        },
+    )
+    dash_app = BUNDLE(
+        coll_dash,
+        name="EOS Dashboard.app",
+        icon=icon,
+        bundle_identifier="com.eucalyptus.dashboard",
+        info_plist={
+            "CFBundleDisplayName": "EOS Dashboard",
+            "CFBundleShortVersionString": "1.2.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

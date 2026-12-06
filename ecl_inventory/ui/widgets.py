@@ -33,6 +33,7 @@ class AppContext:
     currency: str = "MMK"
     decimals: int = 0
     expiry_warning_days: int = 90
+    training: bool = False
     listeners: list[Callable[[], None]] = field(default_factory=list)
 
     def can(self, perm: Perm) -> bool:
@@ -46,6 +47,7 @@ class AppContext:
             self.currency = st.currency_code
             self.decimals = st.currency_decimals
             self.expiry_warning_days = st.expiry_warning_days
+            self.training = bool(st.training_mode)
 
     def money(self, value: Decimal | int | float | None) -> str:
         if value is None:
@@ -56,6 +58,15 @@ class AppContext:
         """Ask every page to refresh after a change."""
         for fn in list(self.listeners):
             fn()
+
+
+def training_banner() -> QLabel:
+    """Amber strip shown on every screen when connected to the practice database."""
+    lab = QLabel("TRAINING DATABASE  ·  sample records for practice, not real business data")
+    lab.setAlignment(Qt.AlignCenter)
+    lab.setStyleSheet("background:#FFF4D6; color:#7A4B00; font-weight:600; padding:5px;"
+                      "border-bottom:1px solid #F0D28A;")
+    return lab
 
 
 def fmt_date(d: dt.date | dt.datetime | None) -> str:

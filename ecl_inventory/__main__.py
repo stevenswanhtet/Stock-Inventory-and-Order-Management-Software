@@ -1,6 +1,7 @@
 """Entry point.
 
     python -m ecl_inventory                      # start the desktop app
+    python -m ecl_inventory dashboard            # start the separate EOS Dashboard app
     python -m ecl_inventory init-db --admin-user admin --admin-password '...'
     python -m ecl_inventory init-db --demo       # also load sample data
     python -m ecl_inventory setup-live --owner-url "postgresql://doadmin:...@host:25060/ecl_inventory"
@@ -30,7 +31,8 @@ def _init_db(args: argparse.Namespace) -> int:
             seed.load_demo_data(s, admin)
     print(f"Database initialised. Admin user: {args.admin_user}")
     if args.demo:
-        print(f"Demo users: manager / sales / sales2 / sales3 / warehouse (password: {seed.DEMO_PASSWORD})")
+        print("Training users: " + ", ".join(u for u, _n, _r in seed.DEMO_STAFF)
+              + f" (password: {seed.DEMO_PASSWORD})")
     return 0
 
 
@@ -83,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--app-password", help="password for the restricted ecl_app login (random if omitted)")
     p.add_argument("--demo", action="store_true", help="also load sample data (for a trial only)")
     p.add_argument("--write-config", action="store_true", help="use the new database on this PC")
+    sub.add_parser("dashboard", help="start the read-only EOS Dashboard app (Managers/Admins)")
     p = sub.add_parser("upgrade-db", help="upgrade the database after installing a new version")
     p.add_argument("--owner-url", help="owner/admin connection URL (or a sqlite: URL)")
     args = parser.parse_args(argv)
@@ -93,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
         return _setup_live(args)
     if args.cmd == "upgrade-db":
         return _upgrade(args)
+    if args.cmd == "dashboard":
+        from .ui.dashboard_app import run as run_dashboard
+        return run_dashboard()
     from .ui.app import run
 
     return run()

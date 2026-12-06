@@ -19,7 +19,7 @@ from .pages.purchasing import PurchaseOrdersPage
 from .pages.reports import ReportsPage
 from .pages.sales import SalesOrdersPage
 from .pages.stock import StockPage
-from .widgets import AppContext, Page
+from .widgets import AppContext, Page, training_banner
 
 AUTO_REFRESH_MS = 60_000
 
@@ -92,6 +92,8 @@ class MainWindow(QMainWindow):
         for b in (refresh, pw, logout):
             tl.addWidget(b)
         right.addWidget(top)
+        if ctx.training:
+            right.addWidget(training_banner())
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
         holder = QWidget()

@@ -88,7 +88,8 @@ class MeetingData:
     show_all_sales: bool
     show_costs: bool
     currency: str
-    departments: list[str] = field(default_factory=list)
+    departments: list[str] = field(default_factory=list)       # with sales in the trend
+    colour_order: list[str] = field(default_factory=list)      # every department, fixed order
     net_sales: Decimal = Z
     prev_net_sales: Decimal = Z
     invoice_count: int = 0
@@ -146,6 +147,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
     out = MeetingData(p, " / ".join(scope) or "All departments, all salespeople", show_sales,
                       show_all, user.can(Perm.VIEW_COSTS), settings.currency_code,
                       departments=[d.name for d in depts] + ["Unassigned"])
+    out.colour_order = list(out.departments)
 
     def scoped(q):
         if department_id:
@@ -184,7 +186,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
                 by_sp[inv.salesperson.full_name if inv.salesperson else "Unassigned"] += line.net_amount
                 by_prod[line.description.split(" (")[0]] += line.net_amount
                 by_cust[inv.bill_to_name] += line.net_amount
-        out.monthly = {k: v for k, v in monthly.items() if any(v) or k != "Unassigned"}
+        out.monthly = {k: v for k, v in monthly.items() if any(v)}
         out.departments = list(out.monthly)
         out.invoice_count = len(invoices)
         if out.show_costs:

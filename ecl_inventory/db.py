@@ -12,30 +12,42 @@ from .config import get_database_url
 
 _engine: Engine | None = None
 _SessionFactory: sessionmaker | None = None
+_url: str | None = None
 
 
-def make_engine(url: str) -> Engine:
+def make_engine(url: str, read_only: bool = False) -> Engine:
+    """``read_only``: every connection refuses writes (used by the EOS Dashboard app)."""
     kwargs: dict = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+    elif read_only:
+        kwargs["connect_args"] = {"options": "-c default_transaction_read_only=on"}
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
         def _fk_on(dbapi_conn, _record):  # pragma: no cover - trivial
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
+            if read_only:
+                cur.execute("PRAGMA query_only=ON")
             cur.close()
     return engine
 
 
-def init_engine(url: str | None = None) -> Engine:
+def init_engine(url: str | None = None, read_only: bool = False) -> Engine:
     """(Re)initialise the global engine. Called at start-up and in tests."""
-    global _engine, _SessionFactory
+    global _engine, _SessionFactory, _url
     if _engine is not None:
         _engine.dispose()
-    _engine = make_engine(url or get_database_url())
+    _url = url or get_database_url()
+    _engine = make_engine(_url, read_only)
     _SessionFactory = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     return _engine
+
+
+def set_read_only() -> None:
+    """Reconnect to the same database with writes refused."""
+    init_engine(_url, read_only=True)
 
 
 def get_engine() -> Engine:
@@ -46,7 +58,7 @@ def get_engine() -> Engine:
 
 
 # Bump when the schema changes, and add an upgrade step to ``_UPGRADES``.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class SchemaMismatch(RuntimeError):
@@ -116,8 +128,16 @@ def _upgrade_to_2(conn) -> None:
                          {"c": code, "n": name, "a": True})
 
 
+def _upgrade_to_3(conn) -> None:
+    """Training (practice) database flag."""
+    from sqlalchemy import inspect, text
+
+    if "training_mode" not in {c["name"] for c in inspect(conn).get_columns("company_settings")}:
+        conn.execute(text("ALTER TABLE company_settings ADD COLUMN training_mode BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
 # version -> function(connection) that upgrades from version-1 to version.
-_UPGRADES: dict = {2: _upgrade_to_2}
+_UPGRADES: dict = {2: _upgrade_to_2, 3: _upgrade_to_3}
 
 
 def upgrade_schema() -> tuple[int | None, int]:

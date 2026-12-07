@@ -563,21 +563,30 @@ class RankList(_Rows):
     def header_h(self) -> float:
         return 22 * SCALE[0]
 
-    def set(self, rows, cols: tuple[str, str], fmt, on_click=None) -> None:
+    def set(self, rows, cols: tuple[str, str], fmt, on_click=None, show_delta: bool = True,
+            short=None) -> None:
+        """rows: (name, value, previous value). Without ``show_delta`` the change column is left
+        out (for figures with no previous period, such as stock today)."""
         self.rows = [(n, float(v), float(pv)) for n, v, pv in rows]
         self.cols, self.fmt, self.on_click = cols, fmt, on_click
+        self.show_delta = show_delta
+        self.short = short or compact
         self.resize_rows(len(self.rows), int(self.header_h()) + 4)
+
+    show_delta = True
+    short = staticmethod(compact)
 
     def tooltip(self, i: int) -> str:
         n, v, pv = self.rows[i]
-        return f"{n}\n{self.fmt(v)}\nPrevious period: {self.fmt(pv) if pv else '—'}" + \
-            ("\nClick for details" if self.on_click else "")
+        prev = f"\nPrevious period: {self.fmt(pv) if pv else '—'}" if self.show_delta else ""
+        return f"{n}\n{self.fmt(v)}{prev}" + ("\nClick for details" if self.on_click else "")
 
     def paintEvent(self, _e):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width()
-        name_w, bar_w, val_w = w * 0.40, w * 0.28, w * 0.15
+        name_w, bar_w = w * 0.40, w * 0.28
+        val_w = w * 0.15 if self.show_delta else w - name_w - bar_w - 10
         p.setFont(font(8.5))
         p.setPen(MUTED)
         p.drawText(QRectF(10, 0, name_w, self.header_h()), Qt.AlignLeft | Qt.AlignVCenter, self.cols[0])
@@ -604,7 +613,9 @@ class RankList(_Rows):
                 p.drawRoundedRect(QRectF(bar.right() - 3, bar.top(), 3, bar.height()), 1.5, 1.5)
             p.setPen(INK if v > 0 else MUTED)
             p.drawText(QRectF(name_w + bar_w, y, val_w, rh), Qt.AlignRight | Qt.AlignVCenter,
-                       compact(v) if v > 0 else "—")
+                       self.short(v) if v > 0 else "—")
+            if not self.show_delta:
+                continue
             text, colour = delta(v, pv)
             p.setFont(font(9, 600 if colour != MUTED else 400))
             p.setPen(colour)

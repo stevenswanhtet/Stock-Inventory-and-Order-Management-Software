@@ -30,7 +30,6 @@ class Dashboard:
     outstanding_total: Decimal | None = None
     overdue_total: Decimal | None = None
     overdue_count: int = 0
-    sales_this_month: Decimal | None = None
 
 
 def _count_status(session: Session, model, *statuses: str) -> int:
@@ -64,9 +63,6 @@ def dashboard(session: Session, user: CurrentUser) -> Dashboard:
         overdue = [i for i in open_invs if i.due_date < t]
         d.overdue_total = sum((i.balance for i in overdue), Decimal(0))
         d.overdue_count = len(overdue)
-        start = t.replace(day=1)
-        d.sales_this_month = session.scalar(
-            select(func.coalesce(func.sum(Invoice.total), 0)).where(Invoice.issue_date >= start))
     return d
 
 
@@ -79,7 +75,11 @@ class ProductStock:
     reorder_level: int
     by_warehouse: dict[str, int] = field(default_factory=dict)
     reserved: int = 0
+    held: int = 0
     value: Decimal = Decimal(0)
+    # Free stock that can actually be sold: not reserved, not on hold, not expired and not
+    # inside the minimum shelf life.
+    sellable: int = 0
 
     @property
     def on_hand(self) -> int:
@@ -87,7 +87,7 @@ class ProductStock:
 
     @property
     def available(self) -> int:
-        return self.on_hand - self.reserved
+        return self.on_hand - self.reserved - self.held
 
 
 def stock_summary(session: Session, user: CurrentUser) -> tuple[list[str], list[ProductStock]]:
@@ -99,24 +99,30 @@ def stock_summary(session: Session, user: CurrentUser) -> tuple[list[str], list[
     products = {p.id: ProductStock(p.id, p.sku, p.display_name, p.unit, p.reorder_level)
                 for p in session.scalars(select(Product).where(Product.active.is_(True))
                                          .order_by(Product.name))}
+    from .inventory import sellable_cutoff
+    cutoff = sellable_cutoff(session)
     rows = session.execute(
-        select(Batch.product_id, Warehouse.code, StockLevel.quantity, StockLevel.reserved, Batch.unit_cost,
-               Product.cost_price)
+        select(Batch.product_id, Warehouse.code, StockLevel.quantity, StockLevel.reserved,
+               StockLevel.held, Batch.unit_cost, Product.cost_price, Batch.expiry_date)
         .join(StockLevel.batch).join(Batch.product).join(StockLevel.warehouse)
         .where(StockLevel.quantity > 0))
-    for pid, wcode, qty, reserved, cost, list_cost in rows:
+    for pid, wcode, qty, reserved, held, cost, list_cost, expiry in rows:
         ps = products.get(pid)
         if ps is None:
             continue
         ps.by_warehouse[wcode] = ps.by_warehouse.get(wcode, 0) + qty
         ps.reserved += reserved
+        ps.held += held or 0
+        if expiry > cutoff:
+            ps.sellable += qty - reserved - (held or 0)
         ps.value += (cost or list_cost or Decimal(0)) * qty   # batch cost, else product cost
     return warehouses, list(products.values())
 
 
 def low_stock(session: Session, user: CurrentUser) -> list[ProductStock]:
     _, rows = stock_summary(session, user) if user.can(Perm.VIEW_STOCK_REPORTS) else ([], [])
-    return [r for r in rows if r.reorder_level > 0 and r.available <= r.reorder_level]
+    # Expired, short-dated and on-hold stock does not count: it cannot be sold.
+    return [r for r in rows if r.reorder_level > 0 and r.sellable <= r.reorder_level]
 
 
 @dataclass

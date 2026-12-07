@@ -7,12 +7,12 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import (Allocation, Customer, Department, Product, SalesOrder, SalesOrderLine,
-                      StockLevel, User, Warehouse, utcnow)
+from ..models import (Allocation, Customer, Department, Invoice, OrderAttachment, Product, SalesOrder,
+                      SalesOrderLine, StockLevel, User, Warehouse, utcnow)
 from ..security import Role
 from ..security import CurrentUser, Perm
 from . import inventory
-from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
+from .common import (LIST_LIMIT, NotFound, ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
 
 
@@ -161,7 +161,11 @@ def resolve_salesperson(session: Session, user: CurrentUser, salesperson_id: int
     return sp.id
 
 
-def resolve_department(session: Session, department_id: int | None) -> int:
+def resolve_department(session: Session, department_id: int | None,
+                       user: CurrentUser | None = None) -> int:
+    if user is not None and user.role == Role.SALES and user.department_id:
+        # Sales staff always sell for their own department.
+        department_id = user.department_id
     if department_id is None:
         active = list_departments(session)
         if len(active) == 1:
@@ -173,15 +177,41 @@ def resolve_department(session: Session, department_id: int | None) -> int:
     return dept.id
 
 
+def visible_to(user: CurrentUser, model):
+    """Condition limiting orders / invoices to those the user may see.
+
+    Managers and Admins see everything. Sales staff see their own department's sales (all
+    salespeople), plus anything they sold or entered themselves. Others (warehouse) see all
+    orders, as they pick and dispatch them."""
+    from sqlalchemy import or_, true
+    if user.sees_all_sales or user.role != Role.SALES:
+        return true()
+    own = [model.salesperson_id == user.id, model.created_by_id == user.id]
+    if user.department_id:
+        own.append(model.department_id == user.department_id)
+    return or_(*own)
+
+
+def check_visible(user: CurrentUser, obj) -> None:
+    if user.sees_all_sales or user.role != Role.SALES:
+        return
+    if user.id in (obj.salesperson_id, obj.created_by_id) or (
+            user.department_id and obj.department_id == user.department_id):
+        return
+    raise NotFound("This record belongs to another department.")
+
+
 def list_orders(session: Session, user: CurrentUser, status: str | None = None,
                 search: str = "", department_id: int | None = None,
-                salesperson_id: int | None = None) -> list[SalesOrder]:
+                salesperson_id: int | None = None, limit: int | None = LIST_LIMIT) -> list[SalesOrder]:
     require(user, Perm.VIEW_SALES_ORDERS)
     q = (select(SalesOrder)
          .options(selectinload(SalesOrder.lines), selectinload(SalesOrder.customer),
                   selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by),
                   selectinload(SalesOrder.salesperson), selectinload(SalesOrder.department),
-                  selectinload(SalesOrder.invoice))
+                  selectinload(SalesOrder.invoice).selectinload(Invoice.payments),
+                  selectinload(SalesOrder.attachments))
+         .where(visible_to(user, SalesOrder))
          .order_by(SalesOrder.id.desc()))
     if department_id:
         q = q.where(SalesOrder.department_id == department_id)
@@ -194,6 +224,8 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
         q = q.join(SalesOrder.customer).where(
             (SalesOrder.number.ilike(like)) | (Customer.name.ilike(like))
             | (SalesOrder.customer_ref.ilike(like)))
+    if limit:
+        q = q.limit(limit)
     return list(session.scalars(q))
 
 
@@ -203,7 +235,7 @@ def save_order(session: Session, user: CurrentUser, *, customer_id: int, warehou
                salesperson_id: int | None = None, extra_discount_type: str = NO_EXTRA,
                extra_discount_value=0, discount_reason: str = "") -> SalesOrder:
     require(user, Perm.CREATE_SALES_ORDERS)
-    department_id = resolve_department(session, department_id)
+    department_id = resolve_department(session, department_id, user)
     salesperson_id = resolve_salesperson(session, user, salesperson_id)
     customer = get_or_404(session, Customer, customer_id)
     if not customer.active:
@@ -364,8 +396,72 @@ def cancel_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrd
 
 def get_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     require(user, Perm.VIEW_SALES_ORDERS)
-    return get_or_404(session, SalesOrder, order_id)
+    order = get_or_404(session, SalesOrder, order_id)
+    check_visible(user, order)
+    return order
 
 
 def decimals(session: Session) -> int:
     return get_settings(session).currency_decimals
+
+
+# ---- Attachments (kept in the database so every PC sees them) --------------------------------
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+ATTACHMENT_TYPES = {
+    ".pdf": "PDF", ".png": "Image", ".jpg": "Image", ".jpeg": "Image", ".gif": "Image",
+    ".bmp": "Image", ".webp": "Image", ".heic": "Image", ".tif": "Image", ".tiff": "Image",
+    ".doc": "Word", ".docx": "Word", ".xls": "Excel", ".xlsx": "Excel", ".csv": "Excel",
+}
+
+
+def attachment_filter() -> str:
+    """File-dialog filter listing the allowed types."""
+    exts = " ".join(f"*{e}" for e in ATTACHMENT_TYPES)
+    return f"PDF, pictures, Word and Excel ({exts})"
+
+
+def add_attachment(session: Session, user: CurrentUser, order_id: int, filename: str,
+                   data: bytes) -> OrderAttachment:
+    require(user, Perm.CREATE_SALES_ORDERS)
+    order = get_order(session, user, order_id)
+    import os
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    ext = os.path.splitext(name)[1].lower()
+    if not name or ext not in ATTACHMENT_TYPES:
+        raise ValidationError("Only PDF, picture, Word and Excel files can be attached.")
+    if not data:
+        raise ValidationError("The file is empty.")
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise ValidationError(f"{name} is {len(data) / 1048576:.1f} MB. Files can be up to 10 MB.")
+    att = OrderAttachment(order_id=order.id, filename=name[:200], size=len(data), data=data,
+                          uploaded_by_id=user.id, uploaded_at=utcnow())
+    session.add(att)
+    session.flush()
+    audit(session, user, "attach", "sales_order", order.id, f"{order.number}: {name}")
+    return att
+
+
+def get_attachment(session: Session, user: CurrentUser, attachment_id: int) -> tuple[str, bytes]:
+    att = get_or_404(session, OrderAttachment, attachment_id)
+    get_order(session, user, att.order_id)            # permission + department check
+    return att.filename, att.data
+
+
+def remove_attachment(session: Session, user: CurrentUser, attachment_id: int) -> None:
+    require(user, Perm.CREATE_SALES_ORDERS)
+    att = get_or_404(session, OrderAttachment, attachment_id)
+    order = get_order(session, user, att.order_id)
+    if att.uploaded_by_id != user.id and not user.can(Perm.APPROVE_SALES_ORDERS):
+        raise ValidationError("Only the person who added this file, or a manager, can remove it.")
+    audit(session, user, "detach", "sales_order", order.id, f"{order.number}: {att.filename}")
+    session.delete(att)
+    session.flush()
+
+
+def payment_label(order: SalesOrder, on) -> str:
+    """'Paid', 'Part paid', 'Unpaid', 'Overdue' or '—' (not invoiced) for the orders list."""
+    inv = order.invoice
+    if inv is None:
+        return "—"
+    return {"PAID": "Paid", "PARTIALLY PAID": "Part paid", "OVERDUE": "Overdue",
+            "UNPAID": "Unpaid"}.get(inv.status_on(on), inv.status_on(on).title())

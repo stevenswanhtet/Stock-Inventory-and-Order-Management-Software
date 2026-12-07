@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import tempfile
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QVBoxLayout)
 
 from ...invoice_pdf import invoice_pdf_bytes
@@ -20,27 +21,44 @@ from ..widgets import (Column, DataTable, Page, confirm, date_edit, date_value, 
 from .sales import SalesOrderDialog, sales_filters
 
 
-def _render(s, invoice_id: int, copy_label: str = "") -> tuple[str, bytes]:
+def _render(s, invoice_id: int, copy_label: str = "", language: str | None = None) -> tuple[str, bytes]:
+    """PDF bytes. ``language`` None means the customer's usual invoice language."""
     inv = s.get(Invoice, invoice_id)
-    return inv.number, invoice_pdf_bytes(inv, get_settings(s), copy_label)
+    lang = language or (inv.customer.invoice_language if inv.customer else None) or "en"
+    return inv.number, invoice_pdf_bytes(inv, get_settings(s), copy_label, lang)
 
 
-def open_invoice_pdf(parent, ctx, invoice_id: int) -> None:
+def language_box() -> QComboBox:
+    """'Print in' choice: the customer's usual language, English or Burmese."""
+    box = QComboBox()
+    box.addItem("Print in: customer's language", None)
+    box.addItem("Print in: English", "en")
+    box.addItem("Print in: Burmese (မြန်မာ)", "my")
+    box.setToolTip("Language of the invoice PDF. Each customer's usual language is set on the "
+                   "customer record.")
+    return box
+
+
+def open_invoice_pdf(parent, ctx, invoice_id: int, language: str | None = None) -> None:
     res = run_service(parent, lambda s: (invoicing.get_invoice(s, ctx.user, invoice_id),
-                                         _render(s, invoice_id))[1])
+                                         _render(s, invoice_id, language=language))[1])
     if not res:
         return
     number, pdf = res
     out = Path(tempfile.gettempdir()) / "EucalyptusInvoices"
     out.mkdir(exist_ok=True)
     path = out / f"{number}.pdf"
-    path.write_bytes(pdf)
+    try:
+        path.write_bytes(pdf)
+    except PermissionError:                 # the same invoice is still open in a PDF viewer
+        path = out / f"{number}-{uuid.uuid4().hex[:6]}.pdf"
+        path.write_bytes(pdf)
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
-def save_invoice_pdf(parent, ctx, invoice_id: int) -> None:
+def save_invoice_pdf(parent, ctx, invoice_id: int, language: str | None = None) -> None:
     res = run_service(parent, lambda s: (invoicing.get_invoice(s, ctx.user, invoice_id),
-                                         _render(s, invoice_id))[1])
+                                         _render(s, invoice_id, language=language))[1])
     if not res:
         return
     number, pdf = res
@@ -103,10 +121,12 @@ class InvoiceView(QDialog):
             f"{m(v)} {cur}</td></tr>" for k, v in tot) + "</table>")
         lay.addWidget(totals)
         bar = QHBoxLayout()
+        self.language = language_box()
         pdf = QPushButton("Open PDF")
-        pdf.clicked.connect(lambda: open_invoice_pdf(self, ctx, invoice_id))
+        pdf.clicked.connect(lambda: open_invoice_pdf(self, ctx, invoice_id, self.language.currentData()))
         save = QPushButton("Save PDF...")
-        save.clicked.connect(lambda: save_invoice_pdf(self, ctx, invoice_id))
+        save.clicked.connect(lambda: save_invoice_pdf(self, ctx, invoice_id, self.language.currentData()))
+        bar.addWidget(self.language)
         bar.addWidget(pdf)
         bar.addWidget(save)
         if ctx.can(Perm.RECORD_PAYMENTS) and st != "PAID":
@@ -195,25 +215,34 @@ class InvoicesPage(Page):
         self.hist_btn = QPushButton("Payments")
         self.export_btn = QPushButton("Export CSV")
         self.pay_btn.setVisible(ctx.can(Perm.RECORD_PAYMENTS))
-        self.open_btn.clicked.connect(lambda: self._with_id(lambda i: open_invoice_pdf(self, ctx, i)))
-        self.save_btn.clicked.connect(lambda: self._with_id(lambda i: save_invoice_pdf(self, ctx, i)))
+        self.language = language_box()
+        self.open_btn.clicked.connect(lambda: self._with_id(
+            lambda i: open_invoice_pdf(self, ctx, i, self.language.currentData())))
+        self.save_btn.clicked.connect(lambda: self._with_id(
+            lambda i: save_invoice_pdf(self, ctx, i, self.language.currentData())))
         self.pay_btn.clicked.connect(lambda: self._with_id(self._pay))
         self.hist_btn.clicked.connect(lambda: self._with_id(self._payments))
         self.export_btn.clicked.connect(lambda: self.table.export_csv(self, "invoices.csv"))
         filters = [self.search, self.status]
         self.dept_filter, self.mine = sales_filters(self, filters)
-        self.toolbar(*filters)
-        self.toolbar(self.new_btn, self.view_btn, self.open_btn, self.save_btn, self.pay_btn,
-                     self.hist_btn, self.export_btn, stretch_at=6)
         cur = ctx.currency
         self.table = DataTable([Column("Invoice No."), Column("Date"), Column("Customer", stretch=True),
                                 Column("Dept"), Column("Salesperson"), Column("Order"),
                                 Column("Customer ref"), Column(f"Total ({cur})", True),
                                 Column(f"Paid ({cur})", True), Column(f"Balance ({cur})", True),
                                 Column("Due"), Column("Status")])
-        self.table.activated_id.connect(lambda i: open_invoice_pdf(self, ctx, i) if i else None)
+        self.table.activated_id.connect(
+            lambda i: open_invoice_pdf(self, ctx, i, self.language.currentData()) if i else None)
         self.table.itemSelectionChanged.connect(self._update_buttons)
+        self.sort = self.sort_box(self.table, [
+            ("Newest first", 0, True), ("Oldest first", 0, False), ("Customer A-Z", 2, False),
+            ("Largest balance", 9, True), ("Due soonest", 10, False), ("Status", 11, False)])
+        filters.append(self.sort)
+        self.toolbar(*filters)
+        self.toolbar(self.new_btn, self.view_btn, self.language, self.open_btn, self.save_btn,
+                     self.pay_btn, self.hist_btn, self.export_btn, stretch_at=7)
         self.layout_.addWidget(self.table)
+        self.limit_hint = self.limit_label()
         self.summary = QLabel()
         self.summary.setObjectName("Hint")
         self.layout_.addWidget(self.summary)
@@ -247,6 +276,7 @@ class InvoicesPage(Page):
             return
         self._status = {r[0]: r[2] for r in rows}
         self.table.set_rows([(r[0], r[1]) for r in rows], status_col=11)
+        self.show_limit(self.limit_hint, len(rows), invoicing.LIST_LIMIT)
         outstanding = sum((r[3] for r in rows), 0)
         overdue = sum((r[3] for r in rows if r[2] == "OVERDUE"), 0)
         self.summary.setText(f"{len(rows)} invoices shown  |  outstanding {self.ctx.money(outstanding)} "
@@ -277,21 +307,33 @@ class InvoicesPage(Page):
     def _payments(self, invoice_id):
         def load(s):
             inv = s.get(Invoice, invoice_id)
+            def state(p):
+                if not p.voided:
+                    return "Counted"
+                who = p.voided_by.full_name if p.voided_by else ""
+                return f"VOIDED {fmt_date(p.voided_at)} {who}: {p.void_reason or ''}".strip()
             return inv.number, [(p.id, [p.payment_date, (self.ctx.money(p.amount), p.amount), p.method,
                                         p.reference, p.note,
-                                        p.recorded_by.full_name if p.recorded_by else ""])
-                                for p in inv.payments]
+                                        p.recorded_by.full_name if p.recorded_by else "", state(p)])
+                                for p in inv.payments], {p.id for p in inv.payments if p.voided}
         data = run_service(self, load)
         if data is None:
             return
         dlg = QDialog(self)
         dlg.setWindowTitle(f"Payments - {data[0]}")
-        dlg.resize(760, 360)
+        dlg.resize(1000, 380)
         lay = QVBoxLayout(dlg)
         t = DataTable([Column("Date"), Column(f"Amount ({self.ctx.currency})", True), Column("Method"),
-                       Column("Reference"), Column("Note", stretch=True), Column("Recorded by")])
-        t.set_rows(data[1])
+                       Column("Reference"), Column("Note", stretch=True), Column("Recorded by"),
+                       Column("Status")])
+        voided = data[2]
+        t.set_rows(data[1], row_colour=lambda pid: "#F3F4F6" if pid in voided else None)
         lay.addWidget(t)
+        if voided:
+            hint = QLabel("Voided payments stay on record for the audit trail but are not counted "
+                          "in the amount paid.")
+            hint.setObjectName("Hint")
+            lay.addWidget(hint)
         bar = QHBoxLayout()
         if self.ctx.can(Perm.VIEW_FINANCIAL_REPORTS) and self.ctx.can(Perm.RECORD_PAYMENTS):
             void = QPushButton("Void selected payment...")
@@ -300,6 +342,9 @@ class InvoicesPage(Page):
             def do_void():
                 pid = t.selected_id()
                 if not pid:
+                    return
+                if pid in voided:
+                    QMessageBox.information(dlg, "Already voided", "This payment has already been voided.")
                     return
                 reason, ok = QInputDialog.getText(dlg, "Void payment", "Reason for voiding this payment:")
                 if ok and run_service(dlg, invoicing.void_payment, self.ctx.user, pid, reason) is not None:

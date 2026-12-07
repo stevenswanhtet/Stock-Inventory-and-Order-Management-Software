@@ -10,16 +10,18 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
+from ..clock import today as _today
 from ..security import Perm
 from ..services import explore
 from ..services.explore import DIM_LABEL, from_row_key, row_key
-from .charts import SINGLE, ChartCard, bar_chart
-from .pages.dashboard import Tile, _ageing_chart
+from . import overview as ov
+from .pages.dashboard import span
 from .widgets import Column, DataTable, Page, expiry_colour, fmt_date, primary_button, run_service
 
+RANK_ROWS = 8                       # rows in a ranked panel, as on the Overview
 PLURAL = {"salesperson": "salespeople", "product": "products", "customer": "customers",
           "department": "departments", "warehouse": "warehouses"}
 SPLIT_TITLE = {"salesperson": "By salesperson", "product": "Top products", "customer": "Top customers",
@@ -45,66 +47,71 @@ def _change_note(row, money) -> str:
     return f"{'▲' if pct >= 0 else '▼'} {abs(pct):.0f}% vs previous period ({money(row.prev)})"
 
 
-class TableCard(QFrame):
-    """A titled card holding a table, with CSV export and room for ``rows`` rows."""
+class TableCard(ov.Panel):
+    """A panel holding a table (same look as the Overview panels), with CSV export."""
 
     def __init__(self, title: str, columns: list[Column], hint: str = "", rows: int = 12):
-        super().__init__()
-        self.setObjectName("Card")
+        super().__init__(title)
         self.title_text = title
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 10, 10)
-        head = QHBoxLayout()
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
-        t = QLabel(title)
-        t.setStyleSheet("font-weight: 600; font-size: 12pt; color: #0B3D24;")
-        self.hint = QLabel(hint)
-        self.hint.setObjectName("Hint")
-        titles.addWidget(t)
-        titles.addWidget(self.hint)
-        head.addLayout(titles, 1)
         export = QPushButton("Export CSV")
         export.setProperty("screen_only", True)
+        export.setStyleSheet("QPushButton { padding: 3px 10px; }")
         export.clicked.connect(lambda: self.table.export_csv(self, f"{title.lower().replace(' ', '_')}.csv"))
-        head.addWidget(export, alignment=Qt.AlignTop)
-        lay.addLayout(head)
+        self.right.addWidget(export, alignment=Qt.AlignTop)
+        if hint:
+            self.setToolTip(hint)
         self.table = DataTable(columns)
         self.max_rows = rows
-        lay.addWidget(self.table)
+        self.lay.addWidget(self.table)
 
     def fit(self) -> None:
         n = min(max(self.table.rowCount(), 1), self.max_rows)
+        self.set_big(f"{self.table.rowCount():,}",
+                     f"{self.max_rows} visible, scroll for more" if self.table.rowCount() > self.max_rows else "")
         self.table.setFixedHeight(self.table.horizontalHeader().height() + 28 * n + 6)
 
 
 def _title_block(name: str, info: str, period_line: str) -> QWidget:
+    """Entity name with a quiet line under it, in the Overview's headline style."""
     w = QWidget()
     lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setContentsMargins(2, 0, 0, 0)
     lay.setSpacing(2)
     n = QLabel(name)
-    n.setStyleSheet("font-size: 17pt; font-weight: 600; color: #0B3D24;")
+    n.setStyleSheet("font-size: 15pt; font-weight: 600; color: #0B3D24;")
     n.setWordWrap(True)
     lay.addWidget(n)
-    for text in (info, period_line):
-        if text:
-            lab = QLabel(text)
-            lab.setObjectName("Hint")
-            lab.setWordWrap(True)
-            lay.addWidget(lab)
+    sub = " &nbsp;·&nbsp; ".join(t for t in (info, period_line) if t)
+    if sub:
+        lab = QLabel(f"<span style='color:#5F6B66; font-size:10.5pt'>{sub}</span>")
+        lab.setWordWrap(True)
+        lay.addWidget(lab)
     return w
 
 
-def _tiles(specs: list[tuple[str, str, str, bool]]) -> QGridLayout:
-    grid = QGridLayout()
-    grid.setSpacing(10)
-    for i, (label, value, note, alert) in enumerate(specs):
-        t = Tile(label)
-        t.setMinimumHeight(96)
-        t.set(value, note, alert)
-        grid.addWidget(t, 0, i)
-    return grid
+def _kpi_strip(specs: list[dict]) -> QFrame:
+    """One white card of KPI tiles, as on the Overview. Each spec: label, value, unit, note
+    (HTML), tip (exact figures), bars (optional mini trend) and open_last."""
+    strip = QFrame()
+    strip.setObjectName("Card")
+    sl = QHBoxLayout(strip)
+    sl.setContentsMargins(6, 6, 6, 6)
+    sl.setSpacing(6)
+    for spec in specs:
+        t = ov.KpiTile(spec["label"])
+        t.setCursor(Qt.ArrowCursor)
+        t.set(spec["value"], spec.get("unit", ""), spec.get("note", ""))
+        t.setToolTip(spec.get("tip", ""))
+        if spec.get("bars"):
+            t.bars.set(spec["bars"], ov.MONEY, spec.get("open_last", False))
+        else:
+            t.bars.setFixedHeight(0)
+        sl.addWidget(t, 1)
+    return strip
+
+
+def _quiet(text: str) -> str:
+    return f"<span style='color:#66706a'>{text}</span>"
 
 
 class _ExplorerBase(Page):
@@ -128,7 +135,7 @@ class _ExplorerBase(Page):
         ll.setContentsMargins(0, 0, 6, 0)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("color: #0B3D24;")
+        self.summary.setTextFormat(Qt.RichText)
         ll.addWidget(self.summary)
         bar = QHBoxLayout()
         self.search = QLineEdit()
@@ -142,8 +149,13 @@ class _ExplorerBase(Page):
         ll.addLayout(bar)
         self.table = DataTable(self.columns)
         self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.sort = self.sort_box(self.table, self.sort_options(), key=f"dash_{self.kind}")
+        sort_bar = QHBoxLayout()
+        sort_bar.addWidget(self.sort)
+        sort_bar.addStretch(1)
+        ll.addLayout(sort_bar)
         ll.addWidget(self.table, 1)
-        tip = QLabel("Click a row to see its details. Click a column heading to sort.")
+        tip = QLabel("Click a row to see its details.")
         tip.setObjectName("Hint")
         ll.addWidget(tip)
         split.addWidget(left)
@@ -199,6 +211,9 @@ class _ExplorerBase(Page):
             self.table.horizontalHeader().setSortIndicator(col, order)
 
     owed_col: int | None = None
+
+    def sort_options(self) -> list[tuple[str, int, bool]]:
+        return [("Name A-Z", 0, False)]
 
     def open(self, arg) -> None:
         """Called by the window when another tab drills into this one."""
@@ -258,6 +273,13 @@ class ExplorerTab(_ExplorerBase):
         super().__init__(ctx, filters, drill)
         self.data: explore.Breakdown | None = None
 
+    def sort_options(self) -> list[tuple[str, int, bool]]:
+        opts = [("Highest sales", 1, True), ("Biggest growth", 2, True), ("Name A-Z", 0, False)]
+        if self.owed_col is not None:
+            opts.append(("Most owed", self.owed_col, True))
+            opts.append(("Most overdue", self.owed_col + 1, True))
+        return opts
+
     def _args(self):
         f = self.filters()
         return (f["period_key"], f["start"], f["end"], f["department_id"],
@@ -293,10 +315,13 @@ class ExplorerTab(_ExplorerBase):
         self.table.set_rows(rows)
         self._filter_rows()
         p, t = b.period, b.total
+        base = f"vs {span(p.prev_start, p.prev_end, p.prev_end.year != p.end.year)}"
         self.summary.setText(
-            f"<b>{len([r for r in b.rows if r.net])} {PLURAL[self.kind]}</b> with sales · "
-            f"{p.label}, {fmt_date(p.start)} – {fmt_date(p.end)}<br>"
-            f"Total net sales <b>{m(t.net)} {b.currency}</b> · {_change_note(t, m)}")
+            f"<span style='font-size:13pt; color:#0B3D24; font-weight:600'>{p.label}</span>"
+            f"<span style='color:#5F6B66'>&nbsp; {span(p.start, p.end)} {p.end.year}</span><br>"
+            f"<span style='color:#46514b'>{len([r for r in b.rows if r.net])} {PLURAL[self.kind]} · "
+            f"<b>{ov.compact(t.net)}</b> {b.currency}</span> &nbsp; {ov.delta_html(t.net, t.prev, base)}")
+        self.summary.setToolTip(f"Total net sales {m(t.net)} {b.currency}\n{_change_note(t, m)}")
 
     def show_detail(self, key) -> None:
         d = run_service(self, explore.detail, self.ctx.user, self.kind, from_row_key(key), *self._args())
@@ -307,69 +332,100 @@ class ExplorerTab(_ExplorerBase):
 
     def _build(self, d: explore.Detail) -> QWidget:
         m, cur, r, p = self.money, d.currency, d.row, d.period
-        full = lambda v: f"{v:,.0f} {cur}"   # noqa: E731
+        full = lambda v: f"{float(v):,.0f} {cur}"   # noqa: E731
+        base = f"vs {span(p.prev_start, p.prev_end, p.prev_end.year != p.end.year)}"
         w = QWidget()
         body = QVBoxLayout(w)
-        body.setContentsMargins(4, 0, 4, 8)
-        body.setSpacing(12)
-        body.addWidget(_title_block(d.name, d.info, f"{p.label}: {fmt_date(p.start)} – {fmt_date(p.end)}"
-                                    f" · compared with {fmt_date(p.prev_start)} – {fmt_date(p.prev_end)}"))
-        tiles = [(f"Net sales ({cur})", m(r.net), _change_note(r, m), False),
-                 ("Invoices", f"{r.invoice_count:,}",
-                  f"average {m(r.avg_invoice)} {cur}" if r.invoice_count else "", False)]
+        body.setContentsMargins(4, 0, 8, 8)
+        body.setSpacing(16)
+        body.addWidget(_title_block(d.name, d.info, f"{p.label}, {span(p.start, p.end)} {p.end.year}"))
+
+        # KPI strip ---------------------------------------------------------------------------
+        t = _today()
+        open_month = p.end.year == t.year and p.end.month == t.month
+        tiles = [dict(label="Net sales", value=ov.compact(r.net), unit=cur,
+                      note=ov.delta_html(r.net, r.prev, base), bars=[float(v) for v in d.trend],
+                      open_last=open_month,
+                      tip=f"Net sales excluding tax: {full(r.net)}\nPrevious period: {full(r.prev)}\n"
+                          "Bars: the last 12 months"),
+                 dict(label="Invoices", value=f"{r.invoice_count:,}",
+                      note=_quiet(f"avg {ov.compact(r.avg_invoice)} {cur}") if r.invoice_count else "")]
         if self.kind == "product":
-            tiles.append(("Units sold", f"{r.qty:,}", f"to {len(r.customers)} customer(s)", False))
+            tiles.append(dict(label="Units sold", value=f"{r.qty:,}",
+                              note=_quiet(f"to {len(r.customers)} customer(s)")))
         elif self.kind == "customer":
-            tiles.append(("Products bought", f"{len(r.products):,}", f"{r.qty:,} units", False))
+            tiles.append(dict(label="Products bought", value=f"{len(r.products):,}",
+                              note=_quiet(f"{r.qty:,} units")))
         else:
-            tiles.append(("Customers served", f"{len(r.customers):,}", f"{len(r.products)} product(s)", False))
+            tiles.append(dict(label="Customers", value=f"{len(r.customers):,}",
+                              note=_quiet(f"{len(r.products)} product(s)")))
         if d.show_costs and r.margin is not None:
             mp = r.margin_pct
-            tiles.append((f"Gross margin ({cur})", m(r.margin), f"{mp:.1f}% of net sales" if mp is not None
-                          else "", r.margin < 0))
+            tiles.append(dict(label="Gross margin", value=ov.compact(r.margin), unit=cur,
+                              note=ov.chip_html("below cost") if r.margin < 0 else
+                              _quiet(f"{mp:.1f}% of sales" if mp is not None else ""),
+                              tip=f"Gross margin: {full(r.margin)}"))
         if self.kind == "product":
             units = sum(s.qty for s in d.stock)
             val = sum((s.value or 0) for s in d.stock)
-            tiles.append(("In stock now", f"{units:,}",
-                          f"{len({s.warehouse for s in d.stock})} warehouse(s)"
-                          + (f" · {m(val)} {cur} at cost" if d.show_costs else ""), units == 0))
+            whs = len({s.warehouse for s in d.stock})
+            tiles.append(dict(label="In stock now", value=f"{units:,}", unit="units",
+                              note=ov.chip_html("out of stock") if units == 0 else
+                              _quiet(f"{whs} warehouse(s)" + (f" · {ov.compact(val)} {cur}" if d.show_costs else "")),
+                              tip=f"{units:,} units" + (f", {full(val)} at cost" if d.show_costs else "")))
         else:
-            tiles.append((f"Owed now ({cur})", m(r.outstanding or 0),
-                          f"{m(r.overdue)} overdue" if r.overdue else "Nothing overdue", bool(r.overdue)))
-        body.addLayout(_tiles(tiles))
+            tiles.append(dict(label="Owed now", value=ov.compact(r.outstanding or 0), unit=cur,
+                              note=ov.chip_html(f"{ov.compact(r.overdue)} overdue") if r.overdue
+                              else _quiet("nothing overdue"),
+                              tip=f"Unpaid balances today: {full(r.outstanding or 0)}"
+                                  + (f"\nOverdue: {full(r.overdue)}" if r.overdue else "")))
+        body.addWidget(_kpi_strip(tiles))
 
-        grid = QGridLayout()
-        grid.setSpacing(12)
-        # monthly trend, full width
-        trend = ChartCard("Net sales by month", min_height=220)
-        trend.setFixedHeight(310)
-        has = any(d.trend)
-        chart, unit = bar_chart(d.months, [("Net sales", d.trend, SINGLE)], money=True, currency=cur,
-                                fmt_full=full) if has else (None, "")
+        # Net sales by month ------------------------------------------------------------------
+        trend = ov.Panel(f"Net sales by month · {cur}")
+        total = sum(float(v) for v in d.trend)
+        trend.set_big(ov.compact(total), "last 12 months" if total else "no sales in the last 12 months")
         headers = ["Month", f"Net sales ({cur})"] + (["Units"] if self.kind == "product" else [])
-        rows = [[mo, f"{v:,.0f}"] + ([f"{q:,}"] if self.kind == "product" else [])
+        rows = [[mo, f"{float(v):,.0f}"] + ([f"{q:,}"] if self.kind == "product" else [])
                 for mo, v, q in zip(d.months, d.trend, d.trend_qty)]
-        trend.set_chart(chart, unit, headers, rows if has else [],
-                        subtitle=f"Calendar months (1st to month end), {d.months[0]} – {d.months[-1]} · {unit}"
-                        if has else "No sales")
-        grid.addWidget(trend, 0, 0, 1, 2)
-        cards = []
+        trend.table_button(lambda: ov.show_table(self, f"{d.name} – net sales by month", headers, rows))
+        bars = ov.MonthBars()
+        bars.setMinimumHeight(230)
+        bars.set([mo.split()[0] for mo in d.months], d.months, [("Net sales", d.trend, ov.MONEY)],
+                 open_last=open_month, money=True, fmt=full)
+        trend.lay.addWidget(bars, 1)
+        body.addWidget(trend)
+
+        # Ranked splits ----------------------------------------------------------------------------
+        panels = []
         for dim in SPLIT_ORDER[self.kind]:
             items = d.splits.get(dim, [])
             if dim == "department" and len(items) < 2:
                 continue                                   # one department: nothing to compare
             if dim == "salesperson" and not self.ctx.can(Perm.VIEW_ALL_SALES):
                 continue
-            cards.append(self._split_card(dim, items[:10], len(items), cur, full, p.label))
+            panels.append(self._split_panel(dim, items, d, full, base))
         if d.ageing and any(v for _n, v in d.ageing):
-            cards.append(self._ageing_card(d, cur, full))
-        for i, c in enumerate(cards):
-            grid.addWidget(c, 1 + i // 2, i % 2, Qt.AlignTop)
-        body.addLayout(grid)
+            panels.append(self._ageing_panel(d, full))
+        per_row = 2                       # the detail sits beside the list: two panels fit
+        for k in range(0, len(panels), per_row):
+            row = QHBoxLayout()
+            row.setSpacing(16)
+            chunk = panels[k:k + per_row]
+            n = max((getattr(pn, "rank_rows", 0) for pn in chunk), default=0)
+            for pnl in chunk:
+                lst = getattr(pnl, "rank_list", None)
+                if lst is not None:        # same height side by side
+                    lst.setMinimumHeight(int(lst.row_h() * n + lst.header_h() + 4))
+                row.addWidget(pnl, 1)
+            if len(chunk) < per_row:
+                row.addStretch(1)
+            body.addLayout(row)
 
         if self.kind == "product" and d.stock:
-            stock = TableCard("Stock on hand", [Column("Warehouse", stretch=True), Column("Batch"),
-                                                Column("Expiry"), Column("Units", True)]
+            stock = TableCard(f"Stock on hand · {cur}" if d.show_costs else "Stock on hand",
+                              [Column("Warehouse", stretch=True), Column("Batch"),
+                               Column("Expiry"), Column("Units", True)]
                               + ([Column(f"Value ({cur})", True)] if d.show_costs else []),
                               "Earliest expiry first. Amber: expiring soon; red: expired.", rows=10)
             stock.table.set_rows([(i, [s.warehouse, s.batch_no, s.expiry, (f"{s.qty:,}", s.qty)]
@@ -392,8 +448,8 @@ class ExplorerTab(_ExplorerBase):
                  ("total", Column(f"Total ({cur})", True), lambda i: (m(i.total), i.total)),
                  ("balance", Column("Balance", True), lambda i: (m(i.balance) if i.balance > 0 else "–", i.balance)),
                  ("status", Column("Status"), lambda i: i.status)]
-        inv = TableCard(f"Invoices ({len(d.invoices)})" if d.invoices else "Invoices", [c for _k, c, _f in cols],
-                        f"{p.label}, newest first. Double-click an invoice to see its lines.", rows=14)
+        inv = TableCard(f"Invoices · {p.label.lower()}", [c for _k, c, _f in cols],
+                        "Newest first. Double-click an invoice to see its lines.", rows=14)
         inv.table.set_rows([(i.id, [f(i) for _k, _c, f in cols]) for i in d.invoices], status_col=len(cols) - 1)
         inv.table.activated_id.connect(lambda inv_id: inv_id and InvoiceDialog(self, inv_id).exec())
         inv.fit()
@@ -401,34 +457,40 @@ class ExplorerTab(_ExplorerBase):
         body.addStretch(1)
         return w
 
-    def _split_card(self, dim, items, total_count, cur, full, period_label) -> ChartCard:
-        more = f" (top 10 of {total_count})" if total_count > 10 else ""
-        card = ChartCard(SPLIT_TITLE[dim] + more, min_height=max(120, 30 * len(items) + 40))
-        card.setFixedHeight(max(120, 30 * len(items) + 40) + 70)
-        shown = list(reversed(items))
+    def _split_panel(self, dim, items, d, full, base) -> ov.Panel:
+        cur, p = d.currency, d.period
+        prev = d.split_prev.get(dim, {})
+        shown = items[:RANK_ROWS]
+        panel = ov.Panel(f"{SPLIT_TITLE[dim]} · {cur}")
+        panel.set_big(f"{len(items):,}", f"top {len(shown)} shown" if len(items) > len(shown) else "")
         keys = [row_key(k) for k, _n, _v in shown]
+        lst = ov.RankList()
+        lst.set([(n, v, prev.get(k, 0)) for k, n, v in shown],
+                ("Name", base), full,
+                on_click=lambda i, _dim=dim, _keys=keys: self.drill(_dim, _keys[i]))
+        panel.table_button(lambda: ov.show_table(
+            self, f"{d.name} – {SPLIT_TITLE[dim].lower()}",
+            [DIM_LABEL[dim], f"Net sales ({cur})", "Previous period"],
+            [[n, f"{float(v):,.0f}", f"{float(prev.get(k, 0)):,.0f}"] for k, n, v in items]))
+        panel.lay.addWidget(lst)
+        panel.lay.addStretch(1)
+        panel.rank_list, panel.rank_rows = lst, len(shown)
+        return panel
 
-        def click(index, _s, _dim=dim, _keys=keys):
-            if 0 <= index < len(_keys):
-                self.drill(_dim, _keys[index])
-        chart, unit = bar_chart([n for _k, n, _v in shown], [("Net sales", [v for *_x, v in shown], SINGLE)],
-                                money=True, currency=cur, horizontal=True, fmt_full=full,
-                                on_click=click) if items else (None, "")
-        card.set_chart(chart, unit, [DIM_LABEL[dim], f"Net sales ({cur})"],
-                       [[n, f"{v:,.0f}"] for _k, n, v in items],
-                       subtitle=f"{period_label} · {unit} · click a bar to open it" if items else "",
-                       clickable=True)
-        return card
-
-    def _ageing_card(self, d, cur, full) -> ChartCard:
-        card = ChartCard("Money owed, by days overdue", min_height=200)
-        card.setFixedHeight(290)
-        cats = [n for n, _v in d.ageing]
-        vals = [v for _n, v in d.ageing]
-        chart, unit = _ageing_chart(cats, vals, cur, 1.0, full)
-        card.set_chart(chart, unit, ["Age", f"Amount ({cur})"], [[n, f"{v:,.0f}"] for n, v in d.ageing],
-                       subtitle=f"Unpaid balances today · {unit}")
-        return card
+    def _ageing_panel(self, d, full) -> ov.Panel:
+        cur = d.currency
+        total = sum(float(v) for _n, v in d.ageing)
+        overdue = total - float(dict(d.ageing).get("Not due", 0))
+        panel = ov.Panel(f"Money owed · {cur}")
+        panel.set_big(ov.compact(total))
+        note = QLabel(ov.chip_html(f"{ov.compact(overdue)} overdue") if overdue else _quiet("nothing overdue"))
+        note.setTextFormat(Qt.RichText)
+        panel.right.addWidget(note, alignment=Qt.AlignTop)
+        bar = ov.OwedBar()
+        bar.set(d.ageing, full)
+        panel.lay.addWidget(bar)
+        panel.lay.addStretch(1)
+        return panel
 
     def pdf_header(self) -> str:
         name = ""
@@ -453,6 +515,15 @@ class WarehouseTab(_ExplorerBase):
         super().__init__(ctx, filters, drill)
         self.names: dict = {}
 
+    def sort_options(self) -> list[tuple[str, int, bool]]:
+        cols = [c.title for c in self.columns]
+        opts = []
+        if "Value at cost" in cols:
+            opts.append(("Highest value", cols.index("Value at cost"), True))
+        opts += [("Most units", cols.index("Units"), True),
+                 ("Most expiring", cols.index("Expiring soon"), True), ("Name A-Z", 0, False)]
+        return opts
+
     def load_list(self) -> None:
         res = run_service(self, explore.warehouses, self.ctx.user)
         if res is None:
@@ -467,9 +538,12 @@ class WarehouseTab(_ExplorerBase):
                                  (f"{r.expired_batches}", r.expired_batches)]) for r in rows])
         self._filter_rows()
         total_units = sum(r.units for r in rows)
-        val = f" · <b>{m(sum(r.value for r in rows))} {cur}</b> at cost" if costs else ""
-        self.summary.setText(f"<b>{len(rows)} warehouses</b> · stock on hand now<br>"
-                             f"{total_units:,} units{val} · expiring soon = within {days} days")
+        val = f" · <b>{ov.compact(sum(r.value for r in rows))}</b> {cur} at cost" if costs else ""
+        self.summary.setText(
+            f"<span style='font-size:13pt; color:#0B3D24; font-weight:600'>Stock on hand now</span>"
+            f"<span style='color:#5F6B66'>&nbsp; {fmt_date(_today())}</span><br>"
+            f"<span style='color:#46514b'>{len(rows)} warehouses · {total_units:,} units{val}</span>")
+        self.summary.setToolTip(f"Expiring soon = within {days} days")
 
     def show_detail(self, key) -> None:
         d = run_service(self, explore.warehouse_detail, self.ctx.user, key)
@@ -480,50 +554,51 @@ class WarehouseTab(_ExplorerBase):
 
     def _build(self, d: explore.WarehouseDetail) -> QWidget:
         m, cur = self.money, d.currency
-        full = lambda v: f"{v:,.0f} {cur}"   # noqa: E731
+        full = lambda v: f"{float(v):,.0f} {cur}"   # noqa: E731
         import datetime as dt
-        t = dt.date.today()
+        t = _today()
         soon = t + dt.timedelta(days=d.warning_days)
         w = QWidget()
         body = QVBoxLayout(w)
-        body.setContentsMargins(4, 0, 4, 8)
-        body.setSpacing(12)
-        body.addWidget(_title_block(d.name, d.info, f"Stock on hand now ({fmt_date(t)})"))
+        body.setContentsMargins(4, 0, 8, 8)
+        body.setSpacing(16)
+        body.addWidget(_title_block(d.name, d.info, f"stock on hand now, {fmt_date(t)}"))
         units = sum(p.units for p in d.products)
         expiring = [b for b in d.batches if t <= b[2] <= soon]
         expired = [b for b in d.batches if b[2] < t]
-        tiles = [("Units on hand", f"{units:,}", f"{len(d.batches)} batch(es)", False),
-                 ("Products", f"{len(d.products):,}",
-                  f"{sum(1 for p in d.products if p.units <= p.reorder_level)} at/below reorder level", False)]
+        low = sum(1 for p in d.products if p.units <= p.reorder_level)
+        value = sum(p.value for p in d.products) if d.show_costs else 0
+        tiles = [dict(label="Units on hand", value=f"{units:,}", note=_quiet(f"{len(d.batches)} batch(es)")),
+                 dict(label="Products", value=f"{len(d.products):,}",
+                      note=ov.chip_html(f"{low} at reorder level") if low else _quiet("all above reorder level"))]
         if d.show_costs:
-            tiles.append((f"Value at cost ({cur})", m(sum(p.value for p in d.products)), "", False))
-        tiles += [("Expiring soon", f"{len(expiring)}", f"batches within {d.warning_days} days"
-                   + (f" · {m(sum(b[4] for b in expiring))} {cur}" if d.show_costs and expiring else ""),
-                   bool(expiring)),
-                  ("Expired", f"{len(expired)}", "batches still in stock", bool(expired))]
-        body.addLayout(_tiles(tiles))
+            tiles.append(dict(label="Value at cost", value=ov.compact(value), unit=cur, tip=full(value)))
+        exp_val = sum(b[4] for b in expiring) if d.show_costs else 0
+        tiles += [dict(label="Expiring soon", value=f"{len(expiring)}", unit="batches",
+                       note=(ov.chip_html(f"within {d.warning_days} days"
+                                          + (f" · {ov.compact(exp_val)} {cur}" if d.show_costs else ""))
+                             if expiring else _quiet(f"none within {d.warning_days} days"))),
+                  dict(label="Expired", value=f"{len(expired)}", unit="batches",
+                       note=ov.chip_html("still in stock") if expired else _quiet("none in stock"))]
+        body.addWidget(_kpi_strip(tiles))
 
-        top = d.products[:10]
-        if top:
-            shown = list(reversed(top))
+        if d.products:
             val = (lambda p: p.value) if d.show_costs else (lambda p: p.units)
-            card = ChartCard("Top products in this warehouse"
-                             + (f" (top 10 of {len(d.products)})" if len(d.products) > 10 else ""),
-                             min_height=max(120, 30 * len(shown) + 40))
-            card.setFixedHeight(max(120, 30 * len(shown) + 40) + 70)
-
-            def click(index, _s, _ids=[p.product_id for p in shown]):
-                if 0 <= index < len(_ids):
-                    self.drill("product", _ids[index])
-            chart, unit = bar_chart([p.name for p in shown], [("Stock", [val(p) for p in shown], SINGLE)],
-                                    money=d.show_costs, currency=cur, horizontal=True,
-                                    fmt_full=full if d.show_costs else (lambda v: f"{v:,.0f} units"),
-                                    on_click=click)
-            card.set_chart(chart, unit, ["Product", f"Value ({cur})" if d.show_costs else "Units"],
-                           [[p.name, f"{val(p):,.0f}"] for p in d.products],
-                           subtitle=("Value at cost" if d.show_costs else "Units") + f" · {unit} · "
-                           "click a bar to open the product", clickable=True)
-            body.addWidget(card)
+            shown = d.products[:10]
+            panel = ov.Panel("Top products · " + (f"at cost, {cur}" if d.show_costs else "units"))
+            panel.set_big(f"{len(d.products):,}", f"top {len(shown)} shown" if len(d.products) > 10 else "")
+            ids = [p.product_id for p in shown]
+            lst = ov.RankList()
+            lst.set([(p.name, val(p), 0) for p in shown],
+                    ("Product", "Value at cost" if d.show_costs else "Units"),
+                    full if d.show_costs else (lambda v: f"{float(v):,.0f} units"),
+                    on_click=lambda i: self.drill("product", ids[i]), show_delta=False,
+                    short=None if d.show_costs else (lambda v: f"{float(v):,.0f}"))
+            panel.table_button(lambda: ov.show_table(
+                self, f"{d.name} – products", ["Product", f"Value ({cur})" if d.show_costs else "Units"],
+                [[p.name, f"{float(val(p)):,.0f}"] for p in d.products]))
+            panel.lay.addWidget(lst)
+            body.addWidget(panel)
 
         prods = TableCard("Products", [Column("Product", stretch=True), Column("Units", True),
                                        Column("Batches", True), Column("Nearest expiry"),
@@ -568,10 +643,9 @@ class InvoiceDialog(QDialog):
             return
         inv, lines, sp = res
         m = ctx.money
-        import datetime as dt
         head = QLabel(
             f"<span style='font-size:15pt; font-weight:600; color:#0B3D24'>{inv.number}</span>"
-            f" &nbsp; <b>{inv.status_on(dt.date.today())}</b><br>"
+            f" &nbsp; <b>{inv.status_on(_today())}</b><br>"
             f"{inv.bill_to_name} · issued {fmt_date(inv.issue_date)} · due {fmt_date(inv.due_date)}"
             f"<br><span style='color:#5F6B66'>Salesperson: {sp}</span>")
         head.setWordWrap(True)

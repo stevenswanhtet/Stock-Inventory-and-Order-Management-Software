@@ -52,8 +52,8 @@ class StockSummaryTab(_Tab):
         show_val = self.ctx.can(Perm.VIEW_COSTS)
         cols = [Column("SKU"), Column("Product", stretch=True), Column("Unit")]
         cols += [Column(w, True) for w in whs]
-        cols += [Column("Total", True), Column("Reserved", True), Column("Available", True),
-                 Column("Reorder at", True)]
+        cols += [Column("Total", True), Column("Reserved", True), Column("On hold", True),
+                 Column("Sellable", True), Column("Reorder at", True)]
         if show_val:
             cols.append(Column(f"Value at cost ({self.ctx.currency})", True))
         t = self.set_table(cols)
@@ -61,15 +61,16 @@ class StockSummaryTab(_Tab):
         low = set()
         for r in rows:
             cells = [r.sku, r.name, r.unit] + [r.by_warehouse.get(w, 0) for w in whs]
-            cells += [r.on_hand, r.reserved, r.available, r.reorder_level]
+            cells += [r.on_hand, r.reserved, r.held, r.sellable, r.reorder_level]
             if show_val:
                 cells.append((self.ctx.money(r.value), r.value))
-            if r.reorder_level and r.available <= r.reorder_level:
+            if r.reorder_level and r.sellable <= r.reorder_level:
                 low.add(r.product_id)
             out.append((r.product_id, cells))
         t.set_rows(out, row_colour=lambda pid: "#FFF4D6" if pid in low else None)
         total_val = sum((r.value for r in rows), 0)
-        self.note.setText(f"{len(low)} product(s) at or below reorder level (highlighted)."
+        self.note.setText(f"{len(low)} product(s) at or below reorder level (highlighted). "
+                          "Sellable leaves out reserved, on-hold, expired and short-dated stock."
                           + (f"  Total stock value: {self.ctx.money(total_val)} {self.ctx.currency}"
                              if show_val else ""))
 

@@ -268,7 +268,11 @@ steps(["The <b>menu on the left</b> lists the screens your role can use, grouped
        "remembers your choice.",
        "At the top right: <b>Help</b> opens this guide (or press <b>F1</b>), <b>Refresh</b> reloads the "
        "screen, and <b>your name</b> has Change password and Log out.",
-       "Every list has a <b>search box</b>. Click a column heading to sort by it.",
+       "Every list has a <b>search box</b>. Use the <b>Sort</b> box (for example <i>Newest first</i>, "
+       "<i>Customer A-Z</i>, <i>Largest balance</i>) or click a column heading to sort; click the "
+       "heading again to reverse. Each list remembers your choice.",
+       "Long lists (orders, invoices, purchase orders) show the newest 1,000. A note under the list "
+       "says so; use search or the filters to find older ones.",
        "Double-click a row to open it.",
        "Lists refresh by themselves every minute. Press <b>F5</b> (or click <b>Refresh</b>) "
        "to see other people's changes immediately.",
@@ -329,6 +333,11 @@ steps(["Click <b>Company Settings</b> in the menu.",
        "discounts together) a salesperson can put on one order or invoice. Managers and Admins "
        "have no limit. 100 means no limit.",
        "Click <b>Upload logo…</b> and choose the EOS Distribution logo file.",
+       "<b>Address in Burmese</b>: the address printed on invoices printed in Burmese. The company "
+       "name always prints in English. Leave it empty to print the English address.",
+       "<b>MMQR payment code</b> (scroll down): click <b>Upload…</b> and choose the company's MMQR "
+       "picture (PNG or JPG, as given by the bank). It is printed on every invoice that still has "
+       "money to pay, with <i>Scan to pay (MMQR)</i>, the invoice number to quote and the amount due.",
        "Click <b>Save settings</b>."])
 img("settings", 170)
 
@@ -353,12 +362,17 @@ steps(["Click <b>Users &amp; Roles</b>, then <b>New user</b>.",
        "Enter a <b>Username</b> (short, no spaces, e.g. <i>aung.k</i>), <b>Full name</b> (this name "
        "appears on invoices as Sales Rep and on the dashboard) and <b>Email</b>.",
        "Choose the <b>Role</b>: Admin, Manager, Sales or Warehouse (see 1.2).",
+       "For Sales staff choose their <b>Department</b> (Ri and Co or Eucalyptus). A salesperson "
+       "always sells for their own department, and sees the orders and invoices of their whole "
+       "department, not the other department's.",
        "Type a <b>Temporary password</b> and give it to the person privately. They must change it "
        "when they first sign in.",
        "Click <b>Save</b>. Repeat for every staff member."])
 img("user_form", 105)
 tip("Give every person their own login. Sales are credited to the person who is signed in, so "
     "shared logins make the sales figures wrong.")
+note("After 5 wrong passwords in a row an account is locked for 15 minutes. An Admin can unlock "
+     "it at once with <b>Reset password</b>. The list shows <i>(locked)</i> next to a locked user.")
 
 h1("2.6 Suppliers")
 steps(["Click <b>Suppliers</b>, then <b>New supplier</b>.",
@@ -387,6 +401,8 @@ steps(["Click <b>Customers</b>, then <b>New customer</b>.",
        "<b>Billing address</b> is printed on invoices. Fill <b>Delivery address</b> only if goods "
        "go somewhere else.",
        "<b>Payment terms (days)</b>: how long they have to pay. <b>Credit limit</b> is optional.",
+       "<b>Invoice language</b>: English or Burmese. Their invoices print in this language unless "
+       "you choose otherwise when printing.",
        "Click <b>Save</b>."])
 img("customer_form", 160)
 
@@ -433,8 +449,15 @@ steps(["In <b>Purchase Orders</b>, select the order and click <b>Receive goods�
        "into another batch</b>, then share the quantity between the two lines.",
        "Click <b>Receive into stock</b>. The stock is available to sell immediately.",
        "If part of the order is still to come, the PO shows <b>Partially received</b>; receive the "
-       "rest later the same way."])
+       "rest later the same way.",
+       "Damaged or doubtful goods: enter how many in <b>Damaged / on hold</b>. They are counted in "
+       "stock but kept apart: never sold, reserved or transferred, until you return them to the "
+       "supplier (3.9) or release them (3.7)."])
 img("receive", 165)
+h2("The supplier will not send the rest")
+steps(["Select the partly received PO and click <b>Close short…</b> (Managers).",
+       "Type the reason, for example <i>supplier out of stock</i>. The PO shows <b>Closed short</b> "
+       "and nothing more can be received on it."])
 
 h1("3.3 Customer orders")
 p("Use customer orders when goods need approval and picking before they leave the warehouse.")
@@ -444,6 +467,11 @@ steps(["Click <b>Customer Orders</b>, then <b>New order</b>.",
        "<b>Salesperson</b> is you. Managers can choose another salesperson.",
        "Add the products. <b>Available</b> shows sellable stock; it turns red if you order more.",
        "If agreed with the customer, add a discount (see 3.5 Discounts).",
+       "Write anything the team should know in the <b>Note</b> box on the right (delivery "
+       "instructions, who to call, agreed terms).",
+       "<b>Attachments</b>: click <b>Attach file…</b> to keep the customer's own order, a "
+       "prescription, a photo or a spreadsheet with the order. PDF, pictures, Word and Excel, up to "
+       "10 MB each. The files are kept in the database, so everyone sees them on any computer.",
        "Click <b>Save as draft</b>."])
 img("order_form", 165)
 h2("Step 2: approve (Manager)")
@@ -455,6 +483,10 @@ steps(["Select the order and click <b>View / pick list</b>. It shows exactly whi
        "When the goods are packed, click <b>Mark picked</b>.",
        "When they leave the warehouse, click <b>Dispatch</b>. Stock is now deducted."])
 img("picklist", 165)
+tip("The order window also shows the <b>Note</b> and the <b>Attachments</b>. Double-click a file "
+    "(or select it and click <b>Open</b>) to open it. Files can be added at any stage, for example "
+    "the signed delivery note after dispatch. Only the person who added a file, or a manager, can "
+    "remove it.")
 h2("Step 4: invoice (Sales or Manager)")
 steps(["Select the dispatched order and click <b>Create invoice</b>.",
        "Check the <b>Invoice date</b>. If a discount was agreed when invoicing (for example for "
@@ -467,9 +499,10 @@ steps(["The <b>Invoice</b> column shows the invoice number of every invoiced ord
        "lines, discounts, total and balance due. From there you can open or save the PDF or "
        "record a payment."])
 img("order_invoice", 150)
-tip("Finished orders stay in the list as history with the status <b>Invoiced</b>. Payment is "
-    "tracked on the invoice: in <b>Invoices</b>, choose <b>Paid</b> in the filter to see the "
-    "invoices that are fully paid.")
+tip("Finished orders stay in the list as history with the status <b>Invoiced</b>. The <b>Paid</b> "
+    "column shows whether the invoice is <b>Paid</b>, <b>Part paid</b>, <b>Unpaid</b> or "
+    "<b>Overdue</b> (— means not invoiced yet). Choose <i>Sort: Payment</i> to see overdue orders first. "
+    "<b>Files</b> shows how many attachments an order has.")
 tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
     "is released.")
 
@@ -517,11 +550,18 @@ steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid
        "<b>My sales only</b> (ticked for Sales staff) shows your own invoices. Untick it to see all.",
        "To look at an invoice on screen, select it and click <b>View</b>.",
        "To print an invoice again, select it and click <b>Open PDF</b> or <b>Save PDF…</b>.",
+       "<b>Print in</b>: the invoice prints in the customer's language (set on the customer). "
+       "Choose <i>English</i> or <i>Burmese</i> to print this copy in the other language. Burmese "
+       "invoices have Burmese headings, terms and amount in words; product names stay as entered.",
        "When money arrives, select the invoice and click <b>Record payment…</b>.",
        "Enter the <b>Amount received</b> (part payments are fine), <b>Payment date</b>, <b>Method</b> "
        "and <b>Reference</b> (bank transaction ID or receipt number). Click <b>Save</b>.",
-       "Click <b>Payments</b> to see all payments on an invoice."])
+       "Click <b>Payments</b> to see all payments on an invoice.",
+       "A payment entered by mistake: in <b>Payments</b>, select it and click <b>Void selected "
+       "payment…</b> (Managers), and type why. It stays in the list, greyed and marked VOIDED with "
+       "who voided it and why, but no longer counts as paid."])
 img("payment", 95)
+img("invoice_view", 160, "An invoice on screen, with the Print in choice next to Open PDF.")
 
 h1("3.7 Stock")
 steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by warehouse or expiry.",
@@ -530,8 +570,12 @@ steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by ware
        "stock. Choose a reason; every adjustment is recorded.",
        "<b>Transfer…</b>: move stock to another warehouse (e.g. North Dagon Main to Pathein). "
        "Choose the destination and quantity.",
+       "<b>Hold / release…</b>: keep units apart, for example damaged boxes waiting for the "
+       "supplier. Held units show under <b>On hold</b> and are never sold or moved. Release them "
+       "when they turn out to be fine. <b>Available</b> is on hand minus reserved minus on hold.",
        "<b>Movement history</b>: everything that happened to the selected batch, and who did it."])
 img("stock", 170)
+img("hold", 110)
 
 h1("3.8 Reports")
 table([
@@ -545,6 +589,35 @@ table([
 steps(["Choose the dates or options and click <b>Run</b>.",
        "Click <b>Export CSV</b> to open the report in Excel."])
 img("reports", 170)
+
+h1("3.9 Returning goods to a supplier")
+p("When a supplier sends damaged, wrong or short-dated goods and agrees to a refund, a credit "
+  "or a replacement.")
+steps(["Receive the goods as usual and put the bad units <b>on hold</b> (3.2). They stay out of "
+       "sale while you talk to the supplier.",
+       "In <b>Purchase Orders</b>, select the order and click <b>Return to supplier…</b>.",
+       "Enter how many units go back for each batch (units on hold are taken first), choose the "
+       "<b>Reason</b> and add notes. Click <b>Return goods</b>. The units leave stock and a return "
+       "(SR-…) is created with the status <b>Awaiting refund</b>.",
+       "When the supplier settles, open <b>Supplier Returns</b>, select the return and choose:",
+       ], )
+table([
+    ["Supplier…", "Click", "Result"],
+    ["pays money back", "<b>Record refund / credit…</b>, choose <i>Refunded</i>, enter the amount, "
+     "date, method and reference", "Status <b>Refunded</b>"],
+    ["gives credit for a later order", "<b>Record refund / credit…</b>, choose <i>Credit</i>; "
+     "later <b>Credit used…</b> and enter the PO number", "<b>Credit from supplier</b>, then "
+     "<b>Credit used</b>"],
+    ["sends new goods", "<b>Receive replacement…</b>, enter batch, expiry and quantity",
+     "Stock goes back up; status <b>Replaced</b>"],
+], [38, 82, 50])
+img("return_form", 150)
+img("supplier_returns", 170)
+steps(["Click <b>By supplier</b> to see, for each supplier, how much was returned, refunded, still "
+       "awaited and unused credit. Useful when choosing suppliers."], bullet=True)
+img("return_summary", 150)
+note("Warehouse staff can put stock on hold; creating returns and recording refunds is for "
+     "Managers and Admins. Every step is in the Audit Log.")
 
 # ---------------------------------------------------------------------------------- Part 4
 part("Part 4 · EOS Dashboard (Managers and Admins)")
@@ -590,16 +663,19 @@ steps(["<b>Top strip:</b> net sales, gross margin, invoices, money owed and stoc
 
 h1("4.4 Details per salesperson, product, customer and department")
 p("The <b>Salespeople</b>, <b>Products</b>, <b>Customers</b> and <b>Departments</b> tabs all work "
-  "the same way.")
+  "the same way, and look like the Overview: a row of key figures (short amounts such as 22.72M; "
+  "point at one for the exact figure), net sales by month, and ranked lists with the change "
+  "against the previous period.")
 img("dash_people", 170, "Salespeople tab: the list on the left, the chosen person on the right.")
 steps(["The list on the left shows each one with net sales, change against the previous period, "
-       "share of the total, invoices, margin and money owed. Click a column heading to sort, for "
-       "example by <b>vs prev.</b> to find who grew most.",
+       "share of the total, invoices, margin and money owed. Use the <b>Sort</b> box (Highest sales, "
+       "Biggest growth, Name, Most owed, Most overdue) or click a column heading.",
        "Type in the search box to find one quickly.",
        "Click a row. The right side shows that one's figures, sales by month for the last 12 months, "
-       "and its top products, customers, salespeople or departments.",
-       "<b>Keep clicking to follow the thread:</b> click a bar on the right (for example a customer "
-       "in a salesperson's top customers) to open that customer.",
+       "and its top products, customers, salespeople or departments, and money owed by age.",
+       "<b>Keep clicking to follow the thread:</b> click a row in a ranked list (for example a "
+       "customer in a salesperson's top customers) to open that customer. <b>Table</b> shows the "
+       "numbers behind a panel, with CSV export.",
        "At the bottom is every invoice in the period. Double-click one to see its lines.",
        "Click <b>Back</b> at the top left (or press <b>Alt+Left</b>) to return to where you were."])
 img("dash_product", 170, "A product: sales by month, who buys and sells it, stock by batch and expiry.")
@@ -611,6 +687,7 @@ steps(["Click the <b>Warehouses</b> tab. The list shows units, value at cost, an
        "soon or expired in each warehouse.",
        "Click a warehouse to see its products (largest value first) and all its batches by expiry date.",
        "Click a product bar, or double-click a product, to open that product's sales and stock."])
+img("dash_warehouse", 170)
 
 h1("4.6 Using it in a meeting")
 steps(["Click <b>Presentation mode</b>: the dashboard fills the screen with larger figures. "
@@ -662,6 +739,9 @@ steps(["The administrator installs the new version on their own computer first."
        "(<i>EucalyptusInventoryAdmin.exe upgrade-db</i>).",
        "Then install the new version on every other computer. A computer still on the old version "
        "shows a message asking to be updated."])
+box("<b>Version 0.2</b> needs the database upgrade. Run it with the database <b>owner</b> "
+    "connection (the one from Neon / the provider, not the ecl_app one), then update every PC on "
+    "the same day: version 0.1 cannot work with the upgraded database.")
 
 # ---------------------------------------------------------------------------------- Part 6
 part("Part 6 · Problems and questions")

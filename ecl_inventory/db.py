@@ -20,8 +20,11 @@ def make_engine(url: str, read_only: bool = False) -> Engine:
     kwargs: dict = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
-    elif read_only:
-        kwargs["connect_args"] = {"options": "-c default_transaction_read_only=on"}
+    else:
+        # Give up after 10 s instead of hanging when the internet is down.
+        kwargs["connect_args"] = {"connect_timeout": 10, "application_name": "EucalyptusInventory"}
+        if read_only:
+            kwargs["connect_args"]["options"] = "-c default_transaction_read_only=on"
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
@@ -58,7 +61,7 @@ def get_engine() -> Engine:
 
 
 # Bump when the schema changes, and add an upgrade step to ``_UPGRADES``.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class SchemaMismatch(RuntimeError):
@@ -154,8 +157,40 @@ def _upgrade_to_4(conn) -> None:
     add("invoice_lines", "extra_discount", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
 
 
+def _upgrade_to_5(conn) -> None:
+    """Version 0.2: departments for users, sign-in lock, Burmese invoices, MMQR, stock on hold,
+    voided payments, purchase orders closed short. New tables (attachments, supplier returns)
+    are created by ``create_all``."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(conn)
+    pg = conn.dialect.name == "postgresql"
+
+    def add(table: str, column: str, ddl: str) -> None:
+        if column not in {c["name"] for c in insp.get_columns(table)}:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+    add("users", "department_id", "INTEGER REFERENCES departments(id)")
+    add("users", "failed_logins", "INTEGER NOT NULL DEFAULT 0")
+    add("users", "locked_until", "TIMESTAMP")
+    add("company_settings", "address_my", "TEXT NOT NULL DEFAULT ''")
+    add("company_settings", "mmqr_png", "BYTEA" if pg else "BLOB")
+    add("customers", "invoice_language", "VARCHAR(5) NOT NULL DEFAULT 'en'")
+    add("stock_levels", "held", "INTEGER NOT NULL DEFAULT 0")
+    add("purchase_orders", "close_reason", "VARCHAR(200) NOT NULL DEFAULT ''")
+    add("payments", "voided", "BOOLEAN NOT NULL DEFAULT FALSE")
+    add("payments", "voided_at", "TIMESTAMP")
+    add("payments", "voided_by_id", "INTEGER REFERENCES users(id)")
+    add("payments", "void_reason", "VARCHAR(200) NOT NULL DEFAULT ''")
+    # Sales staff belong to the department they have sold for most.
+    conn.execute(text(
+        "UPDATE users SET department_id = (SELECT o.department_id FROM sales_orders o "
+        "WHERE o.salesperson_id = users.id AND o.department_id IS NOT NULL "
+        "GROUP BY o.department_id ORDER BY COUNT(*) DESC LIMIT 1) "
+        "WHERE role = 'sales' AND department_id IS NULL"))
+
+
 # version -> function(connection) that upgrades from version-1 to version.
-_UPGRADES: dict = {2: _upgrade_to_2, 3: _upgrade_to_3, 4: _upgrade_to_4}
+_UPGRADES: dict = {2: _upgrade_to_2, 3: _upgrade_to_3, 4: _upgrade_to_4, 5: _upgrade_to_5}
 
 
 def upgrade_schema() -> tuple[int | None, int]:

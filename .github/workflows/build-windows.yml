@@ -39,6 +39,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
+      - name: Check the Windows-only code (saved connection encryption)
+        run: python -c "from ecl_inventory.config import protect_text, unprotect_text; t = protect_text('postgresql://u:p w@h/d'); assert t and unprotect_text(t) == 'postgresql://u:p w@h/d'; print('DPAPI ok')"
       - run: pyinstaller packaging/ecl_inventory.spec --noconfirm
       - name: Build installer (Inno Setup)
         shell: pwsh

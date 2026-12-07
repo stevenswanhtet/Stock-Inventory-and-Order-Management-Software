@@ -1,14 +1,15 @@
 """Purchase orders: create, approve, receive goods (with batch & expiry)."""
 from __future__ import annotations
 
-import datetime as dt
 from decimal import Decimal
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from ...clock import today as _today
 from ...models import PurchaseOrder
 from ...security import Perm
 from ...services import catalog, purchasing
@@ -114,7 +115,7 @@ class PurchaseOrderDialog(QDialog):
 class ReceiveDialog(QDialog):
     """Receive goods against a PO. A line can be split across several batches."""
 
-    COLS = ["Product", "Outstanding", "Receive qty", "Batch no.", "Expiry date", "Mfg date (optional)"]
+    COLS = ["Product", "Outstanding", "Receive qty", "Batch no.", "Expiry date", "Mfg date (optional)", "Damaged / on hold"]
 
     def __init__(self, page: "PurchaseOrdersPage", po_id: int):
         super().__init__(page)
@@ -127,13 +128,14 @@ class ReceiveDialog(QDialog):
         self.resize(980, 460)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(f"<b>{number}</b> from {supplier}. Enter the batch number and expiry "
-                             "date exactly as printed on the packaging."))
+                             "date exactly as printed on the packaging. Count damaged units under "
+                             "<b>Damaged / on hold</b>: they are kept apart and never sold."))
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(37)
         self.table.setColumnWidth(0, 300)
-        for c, w in enumerate([300, 90, 100, 140, 130, 150]):
+        for c, w in enumerate([300, 90, 100, 140, 130, 150, 130]):
             self.table.setColumnWidth(c, w)
         lay.addWidget(self.table, 1)
         for ln in self.po_lines:
@@ -174,10 +176,15 @@ class ReceiveDialog(QDialog):
         self.table.setCellWidget(r, 2, spin)
         self.table.setCellWidget(r, 3, QLineEdit())
         exp = date_edit(None, allow_blank=True)  # must be typed from the pack, never defaulted
-        exp.setMinimumDate(dt.date.today())
+        exp.setMinimumDate(_today())
         exp.setDate(exp.minimumDate())
         self.table.setCellWidget(r, 4, exp)
         self.table.setCellWidget(r, 5, date_edit(None, allow_blank=True))
+        hold = QSpinBox()
+        hold.setRange(0, ln["outstanding"])
+        hold.setToolTip("Units damaged or not fit to sell: received but kept on hold. Return them "
+                        "with Supplier Returns.")
+        self.table.setCellWidget(r, 6, hold)
 
     def _split(self):
         r = self.table.currentRow()
@@ -206,7 +213,8 @@ class ReceiveDialog(QDialog):
             receipts.append(purchasing.ReceiptInput(
                 line_id=self.table.item(r, 0).data(Qt.UserRole), quantity=qty, batch_no=batch,
                 expiry_date=expiry,
-                manufacture_date=date_value(self.table.cellWidget(r, 5), allow_blank=True)))
+                manufacture_date=date_value(self.table.cellWidget(r, 5), allow_blank=True),
+                hold=min(self.table.cellWidget(r, 6).value(), qty)))
         if not receipts:
             QMessageBox.warning(self, "Nothing to receive", "Enter a quantity on at least one line.")
             return
@@ -230,12 +238,19 @@ class PurchaseOrdersPage(Page):
         self.edit_btn = QPushButton("Edit")
         self.approve_btn = QPushButton("Approve")
         self.receive_btn = QPushButton("Receive goods...")
+        self.close_btn = QPushButton("Close short...")
+        self.close_btn.setToolTip("Close a partly received order when the supplier will not send the rest")
+        self.return_btn = QPushButton("Return to supplier...")
+        self.return_btn.setToolTip("Send damaged or wrong goods from this order back for a refund, "
+                                   "credit or replacement")
         self.cancel_btn = QPushButton("Cancel PO")
         self.cancel_btn.setObjectName("Danger")
         self.view_btn = QPushButton("View")
         for b, perm in [(self.new_btn, Perm.CREATE_PURCHASE_ORDERS), (self.edit_btn, Perm.CREATE_PURCHASE_ORDERS),
                         (self.approve_btn, Perm.APPROVE_PURCHASE_ORDERS),
                         (self.receive_btn, Perm.RECEIVE_GOODS),
+                        (self.close_btn, Perm.APPROVE_PURCHASE_ORDERS),
+                        (self.return_btn, Perm.CREATE_PURCHASE_ORDERS),
                         (self.cancel_btn, Perm.CREATE_PURCHASE_ORDERS)]:
             b.setVisible(ctx.can(perm))
         self.new_btn.clicked.connect(lambda: self._edit(None))
@@ -243,10 +258,9 @@ class PurchaseOrdersPage(Page):
         self.approve_btn.clicked.connect(self._approve)
         self.receive_btn.clicked.connect(self._receive)
         self.cancel_btn.clicked.connect(self._cancel)
+        self.close_btn.clicked.connect(self._close_short)
+        self.return_btn.clicked.connect(self._return)
         self.view_btn.clicked.connect(lambda: self._view(self.table.selected_id()))
-        self.toolbar(self.search, self.status)
-        self.toolbar(self.new_btn, self.edit_btn, self.approve_btn, self.receive_btn, self.view_btn,
-                     self.cancel_btn, stretch_at=5)
         cols = [Column("PO No."), Column("Date"), Column("Supplier", stretch=True), Column("Warehouse"),
                 Column("Expected"), Column("Lines", True), Column("Received", True)]
         if ctx.can(Perm.VIEW_COSTS):
@@ -255,7 +269,16 @@ class PurchaseOrdersPage(Page):
         self.table = DataTable(cols)
         self.table.activated_id.connect(self._view)
         self.table.itemSelectionChanged.connect(self._update_buttons)
+        opts = [("Newest first", 0, True), ("Oldest first", 0, False), ("Supplier A-Z", 2, False),
+                ("Expected soonest", 4, False), ("Status", len(cols) - 1, False)]
+        if ctx.can(Perm.VIEW_COSTS):
+            opts.insert(3, ("Largest total", len(cols) - 2, True))
+        self.sort = self.sort_box(self.table, opts)
+        self.toolbar(self.search, self.status, self.sort)
+        self.toolbar(self.new_btn, self.edit_btn, self.approve_btn, self.receive_btn, self.view_btn,
+                     self.return_btn, self.close_btn, self.cancel_btn, stretch_at=5)
         self.layout_.addWidget(self.table)
+        self.limit_hint = self.limit_label()
         self._status: dict[int, str] = {}
 
     def refresh(self):
@@ -266,7 +289,7 @@ class PurchaseOrdersPage(Page):
                 ordered = sum(l.quantity for l in po.lines)
                 rec = sum(l.quantity_received for l in po.lines)
                 cells = [po.number, po.order_date, po.supplier.name, po.warehouse.code,
-                         po.expected_date or "", len(po.lines), (f"{rec:,} / {ordered:,}", rec)]
+                         po.expected_date or ("—", "9999"), len(po.lines), (f"{rec:,} / {ordered:,}", rec)]
                 if self.ctx.can(Perm.VIEW_COSTS):
                     t = purchasing.po_total(po)
                     cells.append((self.ctx.money(t), t))
@@ -278,6 +301,7 @@ class PurchaseOrdersPage(Page):
             return
         self._status = {r[0]: r[2] for r in rows}
         self.table.set_rows([(r[0], r[1]) for r in rows], status_col=self.table.columnCount() - 1)
+        self.show_limit(self.limit_hint, len(rows), purchasing.LIST_LIMIT)
         self._update_buttons()
 
     def _update_buttons(self):
@@ -286,6 +310,8 @@ class PurchaseOrdersPage(Page):
         self.approve_btn.setEnabled(st == POStatus.DRAFT)
         self.receive_btn.setEnabled(st in POStatus.OPEN)
         self.cancel_btn.setEnabled(st in (POStatus.DRAFT, POStatus.APPROVED))
+        self.close_btn.setEnabled(st == POStatus.PARTIAL)
+        self.return_btn.setEnabled(st in (POStatus.PARTIAL, POStatus.RECEIVED, POStatus.CLOSED))
         self.view_btn.setEnabled(st is not None)
 
     def _edit(self, po_id):
@@ -311,6 +337,25 @@ class PurchaseOrdersPage(Page):
             if run_service(self, purchasing.cancel_purchase_order, self.ctx.user, po_id):
                 self.ctx.data_changed()
 
+    def _close_short(self):
+        po_id = self.table.selected_id()
+        if not po_id:
+            return
+        reason, ok = QInputDialog.getText(
+            self, "Close short", "The rest of this order will not be delivered. Reason "
+            "(e.g. supplier out of stock):")
+        if ok and run_service(self, purchasing.close_short, self.ctx.user, po_id, reason):
+            self.ctx.data_changed()
+
+    def _return(self):
+        po_id = self.table.selected_id()
+        if not po_id:
+            return
+        from .supplier_returns import SupplierReturnDialog
+        dlg = SupplierReturnDialog(self, po_id)
+        if dlg.layout() is not None and dlg.exec():
+            self.ctx.data_changed()
+
     def _view(self, po_id):
         if not po_id:
             return
@@ -324,7 +369,8 @@ class PurchaseOrdersPage(Page):
                     f"{po.created_by.full_name if po.created_by else '-'}<br>"
                     f"<b>Approved:</b> {fmt_date(po.approved_at) or '-'}"
                     f"{' by ' + po.approved_by.full_name if po.approved_by else ''}<br>"
-                    f"<b>Supplier ref:</b> {po.supplier_ref or '-'}<br><b>Notes:</b> {po.notes or '-'}")
+                    f"<b>Supplier ref:</b> {po.supplier_ref or '-'}<br><b>Notes:</b> {po.notes or '-'}"
+                    + (f"<br><b>Closed short:</b> {po.close_reason}" if po.close_reason else ""))
             rows = []
             for l in po.lines:
                 cells = [l.product.sku, l.product.display_name, l.quantity, l.quantity_received,

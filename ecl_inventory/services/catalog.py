@@ -99,6 +99,7 @@ def save_product(session: Session, user: CurrentUser, data: dict, product_id: in
 
 CUSTOMER_TEXT_FIELDS = ["code", "name", "customer_type", "contact_person", "phone", "email",
                         "billing_address", "delivery_address", "tax_id"]
+INVOICE_LANGUAGES = {"en": "English", "my": "Burmese (မြန်မာ)"}
 
 
 def list_customers(session: Session, user: CurrentUser, search: str = "",
@@ -129,6 +130,11 @@ def save_customer(session: Session, user: CurrentUser, data: dict, customer_id: 
         clean["credit_limit"] = to_decimal(data["credit_limit"], "Credit limit")
         if clean["credit_limit"] < 0:
             raise ValidationError("Credit limit cannot be negative.")
+    if "invoice_language" in data:
+        lang = data["invoice_language"] or "en"
+        if lang not in INVOICE_LANGUAGES:
+            raise ValidationError("Unknown invoice language.")
+        clean["invoice_language"] = lang
     if "active" in data:
         clean["active"] = bool(data["active"])
     _unique(session, Customer, Customer.code, clean["code"], customer_id, "Customer code")
@@ -258,7 +264,7 @@ def save_department(session: Session, user: CurrentUser, data: dict,
 
 # --- Company settings -------------------------------------------------------
 
-SETTINGS_TEXT_FIELDS = ["company_name", "address", "phone", "email", "website", "registration_no",
+SETTINGS_TEXT_FIELDS = ["company_name", "address", "address_my", "phone", "email", "website", "registration_no",
                         "tax_id", "bank_details", "invoice_footer", "currency_code"]
 SETTINGS_INT_FIELDS = ["payment_terms_days", "currency_decimals", "expiry_warning_days",
                        "min_shelf_life_days", "max_sales_discount_pct"]
@@ -283,11 +289,13 @@ def save_settings(session: Session, user: CurrentUser, data: dict) -> CompanySet
             setattr(settings, f, v)
     if settings.max_sales_discount_pct > 100:
         raise ValidationError("The Sales staff discount limit must be between 0 and 100%.")
-    if settings.currency_decimals > 4:
-        raise ValidationError("Currency decimals must be between 0 and 4.")
+    if settings.currency_decimals > 2:
+        raise ValidationError("Currency decimals must be 0, 1 or 2 (amounts are stored to 2 decimals).")
     if "default_tax_rate" in data:
         settings.default_tax_rate = to_decimal(data["default_tax_rate"], "Default tax rate")
     if "logo_png" in data:
         settings.logo_png = data["logo_png"] or None
+    if "mmqr_png" in data:
+        settings.mmqr_png = data["mmqr_png"] or None
     audit(session, user, "update", "settings", settings.id)
     return settings

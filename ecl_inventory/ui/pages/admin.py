@@ -35,7 +35,8 @@ class UsersPage(Page):
         reset.clicked.connect(self._reset)
         self.toolbar(add, edit, reset)
         self.table = DataTable([Column("Username"), Column("Full name", stretch=True), Column("Email"),
-                                Column("Role"), Column("Active"), Column("Last login")])
+                                Column("Role"), Column("Department"), Column("Active"),
+                                Column("Last login")])
         self.table.activated_id.connect(self._edit)
         self.layout_.addWidget(self.table)
         help_ = QLabel(
@@ -43,22 +44,33 @@ class UsersPage(Page):
             "<b>Manager</b>: approves orders and POs, sees costs and financial reports. "
             "<b>Sales</b>: customers, orders, invoices and payments; cannot change stock or prices. "
             "<b>Warehouse</b>: receives goods, adjusts/transfers stock, picks and dispatches; "
-            "cannot see prices or invoices.")
+            "cannot see prices or invoices. "
+            "<b>Department</b>: Sales staff see the orders and invoices of their own department "
+            "and always sell for it.")
         help_.setWordWrap(True)
         help_.setObjectName("Hint")
         self.layout_.addWidget(help_)
 
     def refresh(self):
         rows = run_service(self, lambda s: [
-            (u.id, [u.username, u.full_name, u.email, Role(u.role).label, "Yes" if u.active else "No",
+            (u.id, [u.username, u.full_name, u.email, Role(u.role).label,
+                    u.department.name if u.department else "",
+                    "Yes" if u.active else "No" + (" (locked)" if u.locked_until else ""),
                     u.last_login_at or ""]) for u in users.list_users(s, self.ctx.user)])
         if rows is not None:
             self.table.set_rows(rows)
+
+    def _departments(self):
+        from ...services.sales import list_departments
+        return [("(none)", None)] + (run_service(self, lambda s: [
+            (d.name, d.id) for d in list_departments(s)]) or [])
 
     def _add(self):
         fields = [Field("username", "Username", required=True),
                   Field("full_name", "Full name", required=True), Field("email", "Email"),
                   Field("role", "Role", "combo", options=ROLE_OPTIONS),
+                  Field("department_id", "Department", "combo", options=self._departments(),
+                        hint="For Sales staff: the department they sell for."),
                   Field("password", "Temporary password", "password", required=True,
                         hint="At least 8 characters with letters and numbers. "
                              "The user must change it at first login.")]
@@ -66,7 +78,7 @@ class UsersPage(Page):
         def submit(v):
             return run_service(self, lambda s: users.create_user(
                 s, self.ctx.user, username=v["username"], full_name=v["full_name"], role=v["role"],
-                password=v["password"], email=v["email"]).id) is not None
+                password=v["password"], email=v["email"], department_id=v["department_id"]).id) is not None
         if FormDialog(self, "New user", fields, {"role": Role.SALES}, submit).exec():
             self.refresh()
 
@@ -75,17 +87,20 @@ class UsersPage(Page):
             return
         vals = run_service(self, lambda s: (lambda u: {"full_name": u.full_name, "email": u.email,
                                                        "role": Role(u.role), "active": u.active,
-                                                       "username": u.username})(s.get(User, uid)))
+                                                       "username": u.username,
+                                                       "department_id": u.department_id})(s.get(User, uid)))
         if not vals:
             return
         fields = [Field("username", "Username", readonly=True), Field("full_name", "Full name", required=True),
                   Field("email", "Email"), Field("role", "Role", "combo", options=ROLE_OPTIONS),
+                  Field("department_id", "Department", "combo", options=self._departments(),
+                        hint="For Sales staff: the department they sell for."),
                   Field("active", "Account enabled", "bool")]
 
         def submit(v):
             return run_service(self, lambda s: users.update_user(
                 s, self.ctx.user, uid, full_name=v["full_name"], email=v["email"], role=v["role"],
-                active=v["active"]).id) is not None
+                active=v["active"], department_id=v["department_id"]).id) is not None
         if FormDialog(self, "Edit user", fields, vals, submit).exec():
             self.refresh()
 
@@ -106,10 +121,11 @@ class SettingsPage(Page):
     TEXT = [("company_name", "Company name"), ("phone", "Phone"), ("email", "Email"),
             ("website", "Website"), ("registration_no", "Company registration no."),
             ("tax_id", "Taxpayer ID (TIN)"), ("currency_code", "Currency code")]
-    MULTI = [("address", "Address"), ("bank_details", "Bank details (printed on invoices)"),
+    MULTI = [("address", "Address"), ("address_my", "Address in Burmese (Burmese invoices)"),
+             ("bank_details", "Bank details (printed on invoices)"),
              ("invoice_footer", "Invoice footer text")]
     INTS = [("payment_terms_days", "Default payment terms (days)", 0, 365),
-            ("currency_decimals", "Currency decimal places", 0, 4),
+            ("currency_decimals", "Currency decimal places", 0, 2),
             ("expiry_warning_days", "Expiry warning (days)", 0, 1095),
             ("min_shelf_life_days", "Minimum shelf life to sell (days)", 0, 1095),
             ("max_sales_discount_pct", "Most discount Sales staff can give (%)", 0, 100)]
@@ -153,24 +169,34 @@ class SettingsPage(Page):
         of.addRow(hint)
         right.addWidget(opts)
 
-        logo_box = QGroupBox("Logo")
-        lv = QVBoxLayout(logo_box)
-        self.logo = QLabel()
-        self.logo.setAlignment(Qt.AlignCenter)
-        self.logo.setMinimumHeight(150)
-        lv.addWidget(self.logo)
-        lb = QHBoxLayout()
-        up = QPushButton("Upload logo...")
-        reset = QPushButton("Remove logo")
-        up.clicked.connect(self._upload)
-        reset.clicked.connect(self._reset_logo)
-        lb.addWidget(up)
-        lb.addWidget(reset)
-        lv.addLayout(lb)
-        right.addWidget(logo_box)
+        self.images: dict[str, bytes | None] = {"logo_png": None, "mmqr_png": None}
+        self.previews: dict[str, QLabel] = {}
+        for key, title, empty in [
+                ("logo_png", "Logo", "No logo uploaded.\nInvoices show the company name only."),
+                ("mmqr_png", "MMQR payment code",
+                 "No MMQR uploaded.\nUpload the company's MMQR image (from the bank or the\n"
+                 "KBZPay / AYA Pay / CB Pay merchant app) to print it on every invoice\n"
+                 "with the amount due, so customers can scan to pay.")]:
+            box = QGroupBox(title)
+            lv = QVBoxLayout(box)
+            prev = QLabel()
+            prev.setAlignment(Qt.AlignCenter)
+            prev.setMinimumHeight(150)
+            prev.setProperty("empty_text", empty)
+            prev.setWordWrap(True)
+            self.previews[key] = prev
+            lv.addWidget(prev)
+            lb = QHBoxLayout()
+            up = QPushButton(f"Upload {title.split()[0]}...")
+            rm = QPushButton("Remove")
+            up.clicked.connect(lambda _c=False, k=key: self._upload(k))
+            rm.clicked.connect(lambda _c=False, k=key: self._remove(k))
+            lb.addWidget(up)
+            lb.addWidget(rm)
+            lv.addLayout(lb)
+            right.addWidget(box)
         right.addStretch(1)
         cols.addLayout(right, 2)
-        self._logo_bytes: bytes | None = None
 
         bar = QHBoxLayout()
         bar.addStretch(1)
@@ -185,7 +211,7 @@ class SettingsPage(Page):
             st = get_settings(s)
             return {k: getattr(st, k) for k in
                     [k for k, _ in self.TEXT] + [k for k, _ in self.MULTI] + [k for k, *_ in self.INTS]
-                    + ["default_tax_rate", "logo_png"]}
+                    + ["default_tax_rate", "logo_png", "mmqr_png"]}
         vals = run_service(self, load)
         if vals is None:
             return
@@ -197,20 +223,22 @@ class SettingsPage(Page):
                 w.setPlainText(v or "")
             else:
                 w.setText("" if v is None else str(v))
-        self._logo_bytes = vals["logo_png"]
-        self._show_logo()
+        for key in self.images:
+            self.images[key] = vals[key]
+            self._show(key)
 
-    def _show_logo(self):
-        if self._logo_bytes:
+    def _show(self, key: str):
+        prev, data = self.previews[key], self.images[key]
+        if data:
             pm = QPixmap()
-            pm.loadFromData(QByteArray(self._logo_bytes))
-            self.logo.setPixmap(pm.scaledToHeight(140, Qt.SmoothTransformation))
+            pm.loadFromData(QByteArray(data))
+            prev.setPixmap(pm.scaledToHeight(140, Qt.SmoothTransformation))
         else:
-            self.logo.setPixmap(QPixmap())
-            self.logo.setText("No logo uploaded.\nInvoices show the company name only.")
+            prev.setPixmap(QPixmap())
+            prev.setText(prev.property("empty_text"))
 
-    def _upload(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose logo", "", "Images (*.png *.jpg *.jpeg)")
+    def _upload(self, key: str):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose image", "", "Images (*.png *.jpg *.jpeg)")
         if not path:
             return
         from PIL import Image
@@ -220,14 +248,14 @@ class SettingsPage(Page):
             buf = io.BytesIO()
             img.save(buf, "PNG")
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Logo", f"Could not read image: {exc}")
+            QMessageBox.warning(self, "Image", f"Could not read image: {exc}")
             return
-        self._logo_bytes = buf.getvalue()
-        self._show_logo()
+        self.images[key] = buf.getvalue()
+        self._show(key)
 
-    def _reset_logo(self):
-        self._logo_bytes = None
-        self._show_logo()
+    def _remove(self, key: str):
+        self.images[key] = None
+        self._show(key)
 
     def _save(self):
         data = {}
@@ -238,7 +266,7 @@ class SettingsPage(Page):
                 data[k] = w.toPlainText()
             else:
                 data[k] = w.text()
-        data["logo_png"] = self._logo_bytes
+        data.update(self.images)
         if run_service(self, save_settings, self.ctx.user, data, success="Settings saved.") is not None:
             self.ctx.reload_settings()
 
@@ -251,8 +279,8 @@ class AuditLogPage(Page):
         self.search = self.search_box("Filter by user, action, record or details...")
         self.entity = QComboBox()
         self.entity.addItem("All records", None)
-        for e in ["sales_order", "purchase_order", "invoice", "stock", "product", "customer",
-                  "supplier", "warehouse", "user", "settings"]:
+        for e in ["sales_order", "purchase_order", "supplier_return", "invoice", "stock", "product",
+                  "customer", "supplier", "warehouse", "user", "settings"]:
             self.entity.addItem(e.replace("_", " ").title(), e)
         self.entity.currentIndexChanged.connect(lambda _i: self.refresh())
         export = QPushButton("Export CSV")
@@ -277,7 +305,7 @@ class AuditLogPage(Page):
                 rec = a.entity.replace("_", " ") + (f" #{a.entity_id}" if a.entity_id else "")
                 if text and text not in f"{user} {a.action} {rec} {a.details}".lower():
                     continue
-                out.append((a.id, [(fmt_date(a.timestamp) + " UTC", a.timestamp.isoformat()), user,
+                out.append((a.id, [(fmt_date(a.timestamp), a.timestamp.isoformat()), user,
                                    a.action, rec, a.details]))
             return out
         rows = run_service(self, load)

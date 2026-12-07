@@ -99,9 +99,14 @@ class CurrentUser:
     username: str
     full_name: str
     role: Role
+    department_id: int | None = None     # Sales staff see their own department's sales
 
     def can(self, perm: Perm) -> bool:
         return perm in ROLE_PERMISSIONS[self.role]
+
+    @property
+    def sees_all_sales(self) -> bool:
+        return self.can(Perm.VIEW_ALL_SALES)
 
 
 # --- Password hashing (scrypt, standard library only) -----------------------

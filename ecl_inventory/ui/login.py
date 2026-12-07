@@ -1,6 +1,7 @@
 """Login, database connection settings, first-run setup and password change."""
 from __future__ import annotations
 
+import datetime as dt
 from urllib.parse import quote_plus, urlsplit, unquote
 
 from PySide6.QtCore import Qt
@@ -9,12 +10,21 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout)
 from sqlalchemy import inspect, text
 
-from .. import db
+from .. import clock, db
 from ..config import APP_VERSION, get_database_url, resource_path, save_database_url
 from ..security import CurrentUser, Perm
 from ..services import users
 from ..services.common import ServiceError
 from .widgets import primary_button, show_error
+
+
+def _describe(delta: dt.timedelta) -> str:
+    mins = abs(delta).total_seconds() / 60
+    if mins >= 2 * 24 * 60:
+        return f"{mins / 1440:.0f} days"
+    if mins >= 120:
+        return f"{mins / 60:.0f} hours"
+    return f"{mins:.0f} minutes"
 
 
 def describe_url(url: str) -> str:
@@ -97,8 +107,9 @@ class ConnectionDialog(QDialog):
         if self.kind.currentData() == "sqlite":
             from ..config import default_sqlite_url
             return default_sqlite_url()
+        # Strip spaces: a password copied from a window often brings one along.
         return (f"postgresql+psycopg://{quote_plus(self.user.text().strip())}:"
-                f"{quote_plus(self.pw.text())}@{self.host.text().strip()}:{self.port.value()}/"
+                f"{quote_plus(self.pw.text().strip())}@{self.host.text().strip()}:{self.port.value()}/"
                 f"{self.dbname.text().strip()}?sslmode={self.ssl.currentData()}")
 
     def _test(self) -> bool:
@@ -333,6 +344,7 @@ class LoginDialog(QDialog):
             with db.session_scope() as s:
                 self.user = users.authenticate(s, self.username.text(), self.password.text())
                 forced = users.must_change_password(s, self.user.id)
+                skew = clock.sync(s)
         except users.AuthenticationError as exc:
             self.error.setText(str(exc))
             self.password.selectAll()
@@ -348,6 +360,12 @@ class LoginDialog(QDialog):
             self.error.setText("The EOS Dashboard is for Managers and Admins. Please use the main "
                                "Inventory app, where you can see your own figures.")
             return
+        if abs(skew) > dt.timedelta(minutes=5):
+            QMessageBox.information(
+                self, "PC clock is wrong",
+                f"This PC's clock is about {_describe(skew)} {'behind' if skew > dt.timedelta(0) else 'ahead of'} "
+                "the correct time. The app will use the correct time, but please ask for the PC's "
+                "date and time to be fixed (Windows: Settings > Time & language > Set time automatically).")
         if forced and not ChangePasswordDialog(self.user, forced=True, parent=self).exec():
             self.user = None
             return

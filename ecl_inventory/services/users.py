@@ -1,6 +1,7 @@
 """User accounts and authentication."""
 from __future__ import annotations
 
+import datetime as dt
 import re
 
 from sqlalchemy import func, select
@@ -11,6 +12,8 @@ from ..security import CurrentUser, Perm, Role, hash_password, verify_password
 from .common import ValidationError, audit, get_or_404, require
 
 MIN_PASSWORD_LENGTH = 8
+MAX_FAILED_LOGINS = 5                      # then the account is locked for LOCK_MINUTES
+LOCK_MINUTES = 15
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,50}$")
 
 
@@ -20,18 +23,35 @@ class AuthenticationError(Exception):
 
 def to_current(user: User) -> CurrentUser:
     return CurrentUser(id=user.id, username=user.username, full_name=user.full_name,
-                       role=Role(user.role))
+                       role=Role(user.role), department_id=user.department_id)
 
 
 def authenticate(session: Session, username: str, password: str) -> CurrentUser:
     user = session.scalars(
         select(User).where(func.lower(User.username) == username.strip().lower())
     ).first()
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None:
+        raise AuthenticationError("Incorrect username or password.")
+    now = utcnow()
+    if user.locked_until and user.locked_until > now:
+        mins = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+        raise AuthenticationError(f"Too many wrong passwords. This account is locked for {mins} more "
+                                  "minute(s), or until an Admin resets the password.")
+    if not verify_password(password, user.password_hash):
+        user.failed_logins = (user.failed_logins or 0) + 1
+        if user.failed_logins >= MAX_FAILED_LOGINS:
+            user.locked_until = now + dt.timedelta(minutes=LOCK_MINUTES)
+            user.failed_logins = 0
+            audit(session, None, "locked", "user", user.id,
+                  f"{user.username}: {MAX_FAILED_LOGINS} wrong passwords, locked {LOCK_MINUTES} min")
+        # The failed attempt must be saved even though sign-in fails.
+        session.commit()
         raise AuthenticationError("Incorrect username or password.")
     if not user.active:
         raise AuthenticationError("This account has been disabled. Contact an administrator.")
-    user.last_login_at = utcnow()
+    user.failed_logins = 0
+    user.locked_until = None
+    user.last_login_at = now
     audit(session, to_current(user), "login", "user", user.id)
     return to_current(user)
 
@@ -57,7 +77,7 @@ def _active_admin_count(session: Session, exclude_id: int | None = None) -> int:
 
 def create_user(session: Session, actor: CurrentUser | None, *, username: str, full_name: str,
                 role: Role, password: str, email: str = "",
-                must_change_password: bool = True) -> User:
+                must_change_password: bool = True, department_id: int | None = None) -> User:
     """Create a user. ``actor`` may be ``None`` only for first-run bootstrap."""
     if actor is not None:
         require(actor, Perm.MANAGE_USERS)
@@ -72,7 +92,7 @@ def create_user(session: Session, actor: CurrentUser | None, *, username: str, f
     validate_password(password)
     user = User(username=username, full_name=full_name.strip(), email=email.strip(),
                 role=Role(role).value, password_hash=hash_password(password), active=True,
-                must_change_password=must_change_password)
+                must_change_password=must_change_password, department_id=department_id)
     session.add(user)
     session.flush()
     audit(session, actor, "create", "user", user.id, f"{username} ({Role(role).label})")
@@ -80,7 +100,7 @@ def create_user(session: Session, actor: CurrentUser | None, *, username: str, f
 
 
 def update_user(session: Session, actor: CurrentUser, user_id: int, *, full_name: str,
-                email: str, role: Role, active: bool) -> User:
+                email: str, role: Role, active: bool, department_id: int | None = ...) -> User:
     require(actor, Perm.MANAGE_USERS)
     user = get_or_404(session, User, user_id)
     if not full_name.strip():
@@ -97,6 +117,9 @@ def update_user(session: Session, actor: CurrentUser, user_id: int, *, full_name
         changes.append("enabled" if active else "disabled")
     user.full_name = full_name.strip()
     user.email = email.strip()
+    if department_id is not ... and department_id != user.department_id:
+        changes.append(f"department -> {department_id or 'none'}")
+        user.department_id = department_id
     user.role = Role(role).value
     user.active = active
     audit(session, actor, "update", "user", user.id, "; ".join(changes))
@@ -109,6 +132,8 @@ def reset_password(session: Session, actor: CurrentUser, user_id: int, new_passw
     validate_password(new_password)
     user.password_hash = hash_password(new_password)
     user.must_change_password = True
+    user.failed_logins = 0
+    user.locked_until = None          # resetting the password also unlocks the account
     audit(session, actor, "reset_password", "user", user.id)
 
 

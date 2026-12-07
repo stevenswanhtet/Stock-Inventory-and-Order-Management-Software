@@ -18,6 +18,7 @@ from .pages.purchasing import PurchaseOrdersPage
 from .pages.reports import ReportsPage
 from .pages.sales import SalesOrdersPage
 from .pages.stock import StockPage
+from .pages.supplier_returns import SupplierReturnsPage
 from .widgets import AppContext, Page, account_button, guide_button, top_button, training_banner
 
 AUTO_REFRESH_MS = 60_000
@@ -180,6 +181,7 @@ class MainWindow(QMainWindow):
             self._add("Stock", StockPage(ctx))
         if c(Perm.VIEW_PURCHASE_ORDERS):
             self._add("Purchase Orders", PurchaseOrdersPage(ctx))
+            self._add("Supplier Returns", SupplierReturnsPage(ctx))
         self._section("Records")
         if c(Perm.VIEW_PRODUCTS):
             self._add("Products", ProductsPage(ctx))

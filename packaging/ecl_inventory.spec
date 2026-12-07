@@ -13,11 +13,13 @@ a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT)],
     datas=[(str(ROOT / "ecl_inventory" / "assets"), "ecl_inventory/assets"),
+           (str(ROOT / "ecl_inventory" / "fonts"), "ecl_inventory/fonts"),
            (str(ROOT / "docs" / "User-Guide.pdf"), "ecl_inventory/docs")],
     hiddenimports=[
         "sqlalchemy.dialects.postgresql.psycopg",
         "sqlalchemy.dialects.sqlite",
         "psycopg_binary",
+        "uharfbuzz",
     ],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore", "PySide6.QtQuick",
               "PySide6.QtQml", "PySide6.QtMultimedia"],
@@ -65,7 +67,7 @@ if MAC:
         bundle_identifier="com.eucalyptus.inventory",
         info_plist={
             "CFBundleDisplayName": "Eucalyptus Inventory",
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": "0.2.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },
@@ -77,7 +79,7 @@ if MAC:
         bundle_identifier="com.eucalyptus.dashboard",
         info_plist={
             "CFBundleDisplayName": "EOS Dashboard",
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": "0.2.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

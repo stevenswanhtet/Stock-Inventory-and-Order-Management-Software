@@ -18,8 +18,7 @@ Money = Numeric(16, 2)
 Rate = Numeric(6, 2)
 
 
-def utcnow() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+from .clock import utcnow  # noqa: E402,F401  (UTC, corrected by the server clock)
 
 
 class Base(DeclarativeBase):
@@ -43,6 +42,13 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # Sales staff see the orders and invoices of their own department.
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
+    # Sign-in is refused for a while after repeated wrong passwords.
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    department: Mapped["Department | None"] = relationship()
 
 
 class CompanySettings(Base):
@@ -67,6 +73,10 @@ class CompanySettings(Base):
     expiry_warning_days: Mapped[int] = mapped_column(Integer, default=90)
     min_shelf_life_days: Mapped[int] = mapped_column(Integer, default=0)
     logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # Company address in Burmese, printed on Burmese invoices (company name stays English).
+    address_my: Mapped[str] = mapped_column(Text, default="")
+    # The company's MMQR payment code (image), printed on invoices with the amount due.
+    mmqr_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # Practice database with sample records: both apps show a "TRAINING" banner.
     training_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     # Highest total discount (% of the gross amount) Sales staff may give without a manager.
@@ -193,6 +203,8 @@ class Customer(Base):
     tax_id: Mapped[str] = mapped_column(String(60), default="")
     payment_terms_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     credit_limit: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    # Default language of this customer's invoices: "en" (English) or "my" (Burmese).
+    invoice_language: Mapped[str] = mapped_column(String(5), default="en")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -237,6 +249,7 @@ class StockLevel(Base):
         CheckConstraint("quantity >= 0", name="ck_stock_qty"),
         CheckConstraint("reserved >= 0", name="ck_stock_reserved"),
         CheckConstraint("reserved <= quantity", name="ck_stock_reserved_le_qty"),
+        CheckConstraint("held >= 0", name="ck_stock_held"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -244,13 +257,15 @@ class StockLevel(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=0)
     reserved: Mapped[int] = mapped_column(Integer, default=0)
+    # On hold (e.g. damaged on arrival): kept apart, never sold or transferred.
+    held: Mapped[int] = mapped_column(Integer, default=0)
 
     batch: Mapped[Batch] = relationship()
     warehouse: Mapped[Warehouse] = relationship()
 
     @property
     def available(self) -> int:
-        return self.quantity - self.reserved
+        return self.quantity - self.reserved - self.held
 
 
 class StockMovement(Base):
@@ -298,6 +313,8 @@ class PurchaseOrder(Base):
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # Closed before everything arrived (the supplier will not send the rest).
+    close_reason: Mapped[str] = mapped_column(String(200), default="")
 
     supplier: Mapped[Supplier] = relationship()
     warehouse: Mapped[Warehouse] = relationship()
@@ -371,6 +388,25 @@ class SalesOrder(Base):
     lines: Mapped[list["SalesOrderLine"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="SalesOrderLine.id")
     invoice: Mapped["Invoice | None"] = relationship(back_populates="order", uselist=False)
+    attachments: Mapped[list["OrderAttachment"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderAttachment.id")
+
+
+class OrderAttachment(Base):
+    """A file kept with a customer order (e.g. the customer's own order, a prescription)."""
+    __tablename__ = "order_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("sales_orders.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    # Loaded only when the file is opened, so order lists stay fast.
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+    order: Mapped[SalesOrder] = relationship(back_populates="attachments")
+    uploaded_by: Mapped[User | None] = relationship()
 
 
 class SalesOrderLine(Base):
@@ -507,7 +543,67 @@ class Payment(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     recorded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    # A payment entered in error is voided, never deleted: it stays on record.
+    voided: Mapped[bool] = mapped_column(Boolean, default=False)
+    voided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    voided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    void_reason: Mapped[str] = mapped_column(String(200), default="")
 
     invoice: Mapped[Invoice] = relationship(back_populates="payments")
-    recorded_by: Mapped[User | None] = relationship()
+    recorded_by: Mapped[User | None] = relationship(foreign_keys=[recorded_by_id])
+    voided_by: Mapped[User | None] = relationship(foreign_keys=[voided_by_id])
 
+
+
+# ---------------------------------------------------------------------------
+# Supplier returns (damaged / wrong goods sent back for a refund, credit or replacement)
+# ---------------------------------------------------------------------------
+
+class SupplierReturn(Base):
+    __tablename__ = "supplier_returns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(30), unique=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    purchase_order_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id"), nullable=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
+    # AWAITING (refund) -> REFUNDED / CREDITED / REPLACED
+    status: Mapped[str] = mapped_column(String(20), default="AWAITING", index=True)
+    return_date: Mapped[dt.date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(60), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    total: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))   # at purchase cost
+    # How the supplier settled it.
+    settled_amount: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    settled_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    settle_method: Mapped[str] = mapped_column(String(40), default="")
+    settle_reference: Mapped[str] = mapped_column(String(80), default="")
+    # For a credit: the purchase order it was used on (blank = not used yet).
+    credit_used_on: Mapped[str] = mapped_column(String(30), default="")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    settled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+    supplier: Mapped[Supplier] = relationship()
+    purchase_order: Mapped[PurchaseOrder | None] = relationship()
+    warehouse: Mapped[Warehouse] = relationship()
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
+    settled_by: Mapped[User | None] = relationship(foreign_keys=[settled_by_id])
+    lines: Mapped[list["SupplierReturnLine"]] = relationship(
+        back_populates="supplier_return", cascade="all, delete-orphan",
+        order_by="SupplierReturnLine.id")
+
+
+class SupplierReturnLine(Base):
+    __tablename__ = "supplier_return_lines"
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_srl_qty"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("supplier_returns.id", ondelete="CASCADE"))
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_cost: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
+    from_hold: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    supplier_return: Mapped[SupplierReturn] = relationship(back_populates="lines")
+    batch: Mapped[Batch] = relationship()

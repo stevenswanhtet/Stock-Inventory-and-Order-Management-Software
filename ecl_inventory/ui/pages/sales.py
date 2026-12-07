@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from ... import db
+from ...clock import today as _today
 from ...models import SalesOrder
 from ...security import Perm
 from ...services import catalog, inventory, invoicing, sales
@@ -16,8 +17,14 @@ from ...services.sales import (DISCOUNT_REASONS, EXTRA_AMOUNT, EXTRA_PCT, NO_EXT
                                line_amounts, price_lines, sum_amounts)
 from ..widgets import (Column, DataTable, Page, SearchCombo, confirm, date_edit, date_value,
                        fmt_date, fmt_rate, primary_button, run_service)
+from .attachments import AttachmentsPanel
 from .lines import LineSpec, LinesEditor
 from .purchasing import _products
+
+# Sort order of the 'Paid' column: what needs chasing first.
+PAID_ORDER = {"Overdue": 0, "Unpaid": 1, "Part paid": 2, "Paid": 3, "—": 4}
+PAID_COLOURS = {"Overdue": "#B91C1C", "Unpaid": "#B45309", "Part paid": "#1D4ED8", "Paid": "#15803D",
+                "—": "#8A948F"}
 
 
 def sales_filters(page: Page, bar_widgets: list) -> tuple[QComboBox, QCheckBox]:
@@ -116,7 +123,7 @@ class SalesOrderDialog(QDialog):
         self.invoice: tuple[int, str] | None = None
         self.setWindowTitle("New invoice" if quick else
                             "Edit customer order" if order_id else "New customer order")
-        self.resize(1120, 820 if quick else 720)
+        self.resize(1160, 880 if quick else 800)
         data = run_service(self, self._load)
         if data is None:
             return
@@ -156,7 +163,11 @@ class SalesOrderDialog(QDialog):
         self.address.setFixedHeight(50)
         self.address.setPlaceholderText("Leave blank to use the customer's delivery address")
         self.notes = QPlainTextEdit(order["notes"] if order else "")
-        self.notes.setFixedHeight(50)
+        self.notes.setMinimumHeight(96)
+        self.notes.setMaximumHeight(150)
+        self.notes.setPlaceholderText("Anything the team should know: delivery instructions, "
+                                      "who to call, special packing, agreed terms..."
+                                      + (" Printed on the invoice." if quick else ""))
         form.addRow("Department *", self.department)
         form.addRow("Customer *", self.customer)
         if quick:
@@ -175,8 +186,28 @@ class SalesOrderDialog(QDialog):
             form.addRow("Invoice date", self.issue_date)
         form.addRow("Customer reference", self.ref)
         form.addRow("Delivery address", self.address)
-        form.addRow("Notes", self.notes)
-        lay.addLayout(form)
+        # Right-hand column: a roomy note and the order's files.
+        side = QVBoxLayout()
+        side.setSpacing(6)
+        note_title = QLabel("Note")
+        note_title.setObjectName("SectionTitle")
+        side.addWidget(note_title)
+        side.addWidget(self.notes, 3)
+        files_title = QLabel("Attachments")
+        files_title.setObjectName("SectionTitle")
+        files_title.setToolTip("PDF, pictures, Word or Excel, up to 10 MB each. Stored in the "
+                               "database so everyone sees them.")
+        side.addWidget(files_title)
+        self.files = AttachmentsPanel(self.ctx, self.order_id)
+        side.addWidget(self.files, 2)
+        left = QVBoxLayout()
+        left.addLayout(form)
+        left.addStretch(1)
+        top = QHBoxLayout()
+        top.setSpacing(18)
+        top.addLayout(left, 3)
+        top.addLayout(side, 2)
+        lay.addLayout(top)
 
         self.can_price = self.ctx.can(Perm.EDIT_PRODUCTS)
         d = self.ctx.decimals
@@ -350,17 +381,19 @@ class SalesOrderDialog(QDialog):
             if not confirm(self, "Issue invoice", "Issue this invoice now? Stock will be deducted "
                            "from the warehouse and the invoice number assigned."):
                 return
-            res = run_service(self, lambda s: (lambda i: (i.id, i.number))(invoicing.quick_invoice(
+            res = run_service(self, lambda s: (lambda i: (i.id, i.number, i.order_id))(invoicing.quick_invoice(
                 s, self.ctx.user, issue_date=date_value(self.issue_date),
                 notes=self.notes.toPlainText(), bill_to_name=self.bill_name.text(),
                 bill_to_address=self.bill_addr.toPlainText(), **common)))
             if res:
-                self.invoice = res
+                self.invoice = res[:2]
+                self.files.save_pending(res[2])
                 self.accept()
             return
         res = run_service(self, lambda s: sales.save_order(
-            s, self.ctx.user, notes=self.notes.toPlainText(), order_id=self.order_id, **common).number)
+            s, self.ctx.user, notes=self.notes.toPlainText(), order_id=self.order_id, **common).id)
         if res:
+            self.files.save_pending(res)
             self.accept()
 
 
@@ -469,9 +502,6 @@ class SalesOrdersPage(Page):
         self.view_btn.clicked.connect(lambda: self._view(self.table.selected_id()))
         filters = [self.search, self.status]
         self.dept_filter, self.mine = sales_filters(self, filters)
-        self.toolbar(*filters)
-        self.toolbar(self.new_btn, self.edit_btn, self.approve_btn, self.pick_btn, self.dispatch_btn,
-                     self.invoice_btn, self.view_btn, self.cancel_btn, stretch_at=7)
         self.show_money = ctx.can(Perm.VIEW_PRICES)
         cols = [Column("Order No."), Column("Date"), Column("Customer", stretch=True),
                 Column("Reference"), Column("Dept"), Column("Salesperson"), Column("From"),
@@ -480,12 +510,27 @@ class SalesOrdersPage(Page):
             cols.append(Column(f"Total ({ctx.currency})", True))
         self.show_invoice = ctx.can(Perm.VIEW_INVOICES)
         if self.show_invoice:
-            cols.append(Column("Invoice"))
-        cols += [Column("Status")]
+            cols += [Column("Invoice"), Column("Paid")]
+        cols += [Column("Files", True), Column("Status")]
         self.table = DataTable(cols)
         self.table.activated_id.connect(self._view)
         self.table.itemSelectionChanged.connect(self._update_buttons)
+        names = [c.title for c in cols]
+        sort_opts = [("Newest first", names.index("Order No."), True),
+                     ("Oldest first", names.index("Order No."), False),
+                     ("Customer A-Z", names.index("Customer"), False),
+                     ("Status", names.index("Status"), False)]
+        if self.show_money:
+            sort_opts.insert(3, ("Largest total", names.index(f"Total ({ctx.currency})"), True))
+        if self.show_invoice:
+            sort_opts.append(("Payment", names.index("Paid"), False))
+        self.sort = self.sort_box(self.table, sort_opts)
+        filters.append(self.sort)
+        self.toolbar(*filters)
+        self.toolbar(self.new_btn, self.edit_btn, self.approve_btn, self.pick_btn, self.dispatch_btn,
+                     self.invoice_btn, self.view_btn, self.cancel_btn, stretch_at=7)
         self.layout_.addWidget(self.table)
+        self.limit_hint = self.limit_label()
         self._status: dict[int, str] = {}
         self._creator: dict[int, int | None] = {}
         self._invoice_id: dict[int, int | None] = {}
@@ -494,6 +539,7 @@ class SalesOrdersPage(Page):
         def load(s):
             out = []
             dec = self.ctx.decimals
+            on = _today()
             for o in sales.list_orders(
                     s, self.ctx.user, self.status.currentData(), self.search.text(),
                     department_id=self.dept_filter.currentData(),
@@ -506,8 +552,10 @@ class SalesOrdersPage(Page):
                     t = sales.order_totals(o, dec).total
                     cells.append((self.ctx.money(t), t))
                 if self.show_invoice:
-                    cells.append(o.invoice.number if o.invoice else "")
-                cells += [o.status]
+                    paid = sales.payment_label(o, on)
+                    cells += [o.invoice.number if o.invoice else "", (paid, PAID_ORDER.get(paid, 9))]
+                n = len(o.attachments)
+                cells += [(f"📎 {n}" if n else "", n), o.status]
                 out.append((o.id, cells, o.status, o.created_by_id, o.invoice.id if o.invoice else None))
             return out
         rows = run_service(self, load)
@@ -517,6 +565,17 @@ class SalesOrdersPage(Page):
         self._creator = {r[0]: r[3] for r in rows}
         self._invoice_id = {r[0]: r[4] for r in rows}
         self.table.set_rows([(r[0], r[1]) for r in rows], status_col=self.table.columnCount() - 1)
+        if self.show_invoice:              # payment is scanned with the status: keep it beside it
+            hdr = self.table.horizontalHeader()
+            col = [c.title for c in self.table.columns].index("Paid")
+            if hdr.visualIndex(col) != 2:
+                hdr.moveSection(hdr.visualIndex(col), 2)
+            from PySide6.QtGui import QBrush, QColor
+            for r in range(self.table.rowCount()):
+                item = self.table.item(r, col)
+                if item is not None and item.text() in PAID_COLOURS:
+                    item.setForeground(QBrush(QColor(PAID_COLOURS[item.text()])))
+        self.show_limit(self.limit_hint, len(rows), sales.LIST_LIMIT)
         self._update_buttons()
 
     def _update_buttons(self):
@@ -587,8 +646,8 @@ class SalesOrdersPage(Page):
                     f"<b>Approved:</b> {fmt_date(o.approved_at) or '-'} {who(o.approved_by) if o.approved_by else ''}<br>"
                     f"<b>Picked:</b> {fmt_date(o.picked_at) or '-'} {who(o.picked_by) if o.picked_by else ''} &nbsp; "
                     f"<b>Dispatched:</b> {fmt_date(o.dispatched_at) or '-'} {who(o.dispatched_by) if o.dispatched_by else ''}"
-                    + (f"<br><b>Invoice:</b> {o.invoice.number}" if o.invoice else "")
-                    + (f"<br><b>Notes:</b> {o.notes}" if o.notes else ""))
+                    + (f"<br><b>Invoice:</b> {o.invoice.number}" if o.invoice else ""))
+            note = o.notes or ""
             rows = []
             n = 0
             for l in o.lines:
@@ -604,17 +663,37 @@ class SalesOrdersPage(Page):
                         cells += [(self.ctx.money(l.unit_price), l.unit_price), fmt_rate(l.discount_pct),
                                   (self.ctx.money(am.net), am.net)]
                     rows.append((n, cells))
-            return head, rows
+            return head, rows, note
         data = run_service(self, load)
         if not data:
             return
         dlg = QDialog(self)
         dlg.setWindowTitle("Customer order")
-        dlg.resize(980, 520)
+        dlg.resize(1080, 680)
         lay = QVBoxLayout(dlg)
         lab = QLabel(data[0])
         lab.setWordWrap(True)
-        lay.addWidget(lab)
+        lab.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        top = QHBoxLayout()
+        top.setSpacing(18)
+        top.addWidget(lab, 3)
+        side = QVBoxLayout()
+        note_title = QLabel("Note")
+        note_title.setObjectName("SectionTitle")
+        side.addWidget(note_title)
+        note = QPlainTextEdit(data[2])
+        note.setReadOnly(True)
+        note.setPlaceholderText("No note")
+        note.setMinimumHeight(70)
+        note.setMaximumHeight(130)
+        side.addWidget(note, 1)
+        files_title = QLabel("Attachments")
+        files_title.setObjectName("SectionTitle")
+        side.addWidget(files_title)
+        files = AttachmentsPanel(self.ctx, oid)
+        side.addWidget(files, 1)
+        top.addLayout(side, 2)
+        lay.addLayout(top)
         lay.addWidget(QLabel("<b>Pick list</b> (batches reserved first-expiry-first-out):"))
         cols = [Column("SKU"), Column("Product", stretch=True), Column("Batch"), Column("Expiry"),
                 Column("Qty", True), Column("Unit")]
@@ -633,3 +712,4 @@ class SalesOrdersPage(Page):
         bar.addWidget(close)
         lay.addLayout(bar)
         dlg.exec()
+        self.refresh()                    # the Files count may have changed

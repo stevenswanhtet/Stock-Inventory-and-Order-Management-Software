@@ -149,6 +149,10 @@ packaging/           PyInstaller spec (Windows + Mac), Inno Setup installer, Win
 tests/
 ```
 
+## Versions
+
+The current build is **0.2**; see [CHANGELOG.md](CHANGELOG.md) for what changed and how to get version 0.1 back. The first release for company use will be 1.0.
+
 ## Security notes
 
 * Passwords are hashed with scrypt. New users and password resets require a new password at first sign-in. There must always be at least one active Admin.
@@ -157,4 +161,4 @@ tests/
 
 ## Not yet included (next steps)
 
-Burmese language, emailing invoices, credit notes and returns, customer licence checks, and controlled-drug handling. The data model leaves room for each.
+Burmese screens (invoices already print in Burmese), emailing invoices, customer returns and credit notes, customer licence checks, and controlled-drug handling. The data model leaves room for each.

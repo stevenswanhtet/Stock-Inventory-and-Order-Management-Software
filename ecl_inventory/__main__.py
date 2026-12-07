@@ -41,13 +41,15 @@ def _setup_live(args: argparse.Namespace) -> int:
 
     owner = args.owner_url or getpass.getpass("Database owner connection URL: ")
     password = args.admin_password or getpass.getpass(f"Choose a password for app user '{args.admin_user}': ")
-    url, app_pw = setup_live(owner, args.admin_user, password, args.app_password, args.demo)
+    url, app_pw = setup_live(owner, args.admin_user, password, args.app_password, args.demo,
+                             progress=lambda msg: print(msg, flush=True))
     safe = url.replace(app_pw, "*****")
     print("\nLive database ready.")
     print(f"  App sign-in: {args.admin_user} (the password you chose)")
     print(f"  Connection for staff PCs (enter in 'Connection...' on the sign-in screen):\n    {safe}")
     if not args.app_password:
-        print(f"  Database password for user ecl_app: {app_pw}")
+        print("  Database password for user ecl_app (copy it exactly, no spaces):")
+        print(f"\n      {app_pw}\n")
         print("  Store this password safely (password manager). It is not shown again.")
     if args.write_config:
         from .config import save_database_url

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QCheckBox, QPushButton
 from ...models import Customer, Department, Product, Supplier, Warehouse
 from ...security import Perm
 from ...services import catalog
+from ...services.catalog import INVOICE_LANGUAGES
 from ...services.common import get_settings
 from ...services.sales import list_departments
 from ..widgets import Column, DataTable, Field, FormDialog, Page, fmt_rate, primary_button, run_service
@@ -32,9 +33,17 @@ class _MasterPage(Page):
         can_edit = ctx.can(self.edit_perm)
         self.add_btn.setVisible(can_edit)
         self.edit_btn.setVisible(can_edit)
-        self.toolbar(self.search, self.show_inactive, self.add_btn, self.edit_btn, self.export_btn,
-                     stretch_at=2)
         self.table = DataTable(self.columns())
+        titles = [c.title for c in self.table.columns]
+        name_col = next((titles.index(t) for t in ("Name", "Product") if t in titles), 0)
+        opts = [("Name A-Z", name_col, False)]
+        if titles[0] in ("Code", "SKU") and name_col != 0:
+            opts.append((f"{titles[0]}", 0, False))
+        if "Category" in titles:
+            opts.append(("Category", titles.index("Category"), False))
+        self.sort = self.sort_box(self.table, opts)
+        self.toolbar(self.search, self.show_inactive, self.sort, self.add_btn, self.edit_btn,
+                     self.export_btn, stretch_at=3)
         if can_edit:
             self.table.activated_id.connect(self.open_editor)
         self.layout_.addWidget(self.table)
@@ -162,6 +171,9 @@ class CustomersPage(_MasterPage):
             Field("payment_terms_days", "Payment terms (days)", hint="Blank = company default"),
             Field("credit_limit", f"Credit limit ({self.ctx.currency})", "decimal",
                   decimals=self.ctx.decimals),
+            Field("invoice_language", "Invoice language", "combo",
+                  options=[(v, k) for k, v in INVOICE_LANGUAGES.items()],
+                  hint="Language invoices for this customer print in (can be changed when printing)"),
             Field("active", "Active", "bool"),
         ]
 

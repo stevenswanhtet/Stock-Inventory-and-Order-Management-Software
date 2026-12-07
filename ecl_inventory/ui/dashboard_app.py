@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
                                QMainWindow, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import db
+from ..clock import today as _today
 from ..config import APP_VERSION, get_database_url, resource_path
 from ..security import Perm
 from ..services import analytics
@@ -90,7 +91,7 @@ class DashboardWindow(QMainWindow):
             self.period.addItem(label, key)
         self.period.addItem("Custom dates…", "custom")
         self.period.setCurrentIndex(self.period.findData("this_month"))
-        today = dt.date.today()
+        today = _today()
         self.date_from = date_edit(today.replace(day=1))
         self.date_to = date_edit(today)
         self.dept = QComboBox()
@@ -281,7 +282,7 @@ class DashboardWindow(QMainWindow):
         if content is None:
             return
         key = self.tab_keys[self.tabs.currentIndex()]
-        default = f"Dashboard_{key}_{dt.date.today():%Y-%m-%d}.pdf"
+        default = f"Dashboard_{key}_{_today():%Y-%m-%d}.pdf"
         path, _ = QFileDialog.getSaveFileName(self, "Export to PDF", default, "PDF files (*.pdf)")
         if path:
             self.render_pdf(path)
@@ -298,7 +299,7 @@ class DashboardWindow(QMainWindow):
         header = page.pdf_header()
         if not isinstance(page, DashboardPage) and self.tab_keys[self.tabs.currentIndex()] != "warehouse":
             header += " – " + ", ".join(scope)
-        render_widget_pdf(page.content, path, f"{header} – printed {dt.date.today():%d %b %Y}")
+        render_widget_pdf(page.content, path, f"{header} – printed {_today():%d %b %Y}")
 
     # -- account ---------------------------------------------------------------------------------
     def _password(self) -> None:

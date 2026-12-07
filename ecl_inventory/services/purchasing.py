@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..models import Product, PurchaseOrder, PurchaseOrderLine, Supplier, Warehouse, utcnow
 from ..security import CurrentUser, Perm
 from . import inventory
-from .common import (ValidationError, audit, get_or_404, next_document_number, require, to_decimal,
+from .common import (LIST_LIMIT, ValidationError, audit, get_or_404, next_document_number, require, to_decimal,
                      today)
 
 
@@ -20,9 +20,10 @@ class POStatus:
     APPROVED = "APPROVED"
     PARTIAL = "PARTIALLY RECEIVED"
     RECEIVED = "RECEIVED"
+    CLOSED = "CLOSED SHORT"          # partly received; the rest will not come
     CANCELLED = "CANCELLED"
 
-    ALL = [DRAFT, APPROVED, PARTIAL, RECEIVED, CANCELLED]
+    ALL = [DRAFT, APPROVED, PARTIAL, RECEIVED, CLOSED, CANCELLED]
     OPEN = [APPROVED, PARTIAL]
 
 
@@ -40,10 +41,11 @@ class ReceiptInput:
     batch_no: str
     expiry_date: dt.date
     manufacture_date: dt.date | None = None
+    hold: int = 0           # units damaged / not fit to sell: kept apart on hold
 
 
 def list_purchase_orders(session: Session, user: CurrentUser, status: str | None = None,
-                         search: str = "") -> list[PurchaseOrder]:
+                         search: str = "", limit: int | None = LIST_LIMIT) -> list[PurchaseOrder]:
     require(user, Perm.VIEW_PURCHASE_ORDERS)
     q = (select(PurchaseOrder).options(selectinload(PurchaseOrder.lines),
                                        selectinload(PurchaseOrder.supplier),
@@ -55,6 +57,8 @@ def list_purchase_orders(session: Session, user: CurrentUser, status: str | None
         like = f"%{search.strip().lower()}%"
         q = q.join(PurchaseOrder.supplier).where(
             (PurchaseOrder.number.ilike(like)) | (Supplier.name.ilike(like)))
+    if limit:
+        q = q.limit(limit)
     return list(session.scalars(q))
 
 
@@ -95,7 +99,9 @@ def save_purchase_order(session: Session, user: CurrentUser, *, supplier_id: int
     supplier = get_or_404(session, Supplier, supplier_id)
     if not supplier.active:
         raise ValidationError(f"Supplier {supplier.name} is inactive.")
-    get_or_404(session, Warehouse, warehouse_id)
+    wh = get_or_404(session, Warehouse, warehouse_id)
+    if not wh.active:
+        raise ValidationError(f"Warehouse {wh.code} is inactive.")
     clean = _validate_lines(session, lines)
     if po_id:
         po = get_or_404(session, PurchaseOrder, po_id, lock=True)
@@ -174,7 +180,7 @@ def receive_purchase_order(session: Session, user: CurrentUser, po_id: int,
         inventory.receive_stock(
             session, user, product_id=line.product_id, warehouse_id=po.warehouse_id,
             batch_no=r.batch_no, expiry_date=r.expiry_date, manufacture_date=r.manufacture_date,
-            quantity=r.quantity, unit_cost=line.unit_cost, reference=po.number)
+            quantity=r.quantity, unit_cost=line.unit_cost, reference=po.number, hold=r.hold)
         line.quantity_received += r.quantity
         line.product.cost_price = line.unit_cost or line.product.cost_price
     po.status = (POStatus.RECEIVED if all(l.outstanding == 0 for l in po.lines)
@@ -182,5 +188,23 @@ def receive_purchase_order(session: Session, user: CurrentUser, po_id: int,
     session.flush()
     audit(session, user, "receive", "purchase_order", po.id,
           f"{po.number}: " + ", ".join(f"{lines[r.line_id].product.sku} x{r.quantity} ({r.batch_no})"
+                                       + (f", {r.hold} on hold" if r.hold else "")
                                        for r in receipts))
+    return po
+
+
+def close_short(session: Session, user: CurrentUser, po_id: int, reason: str) -> PurchaseOrder:
+    """Close a partly received order when the supplier will not send the rest."""
+    require(user, Perm.APPROVE_PURCHASE_ORDERS)
+    if not reason.strip():
+        raise ValidationError("Give a reason for closing the order (e.g. 'supplier out of stock').")
+    po = get_or_404(session, PurchaseOrder, po_id, lock=True)
+    if po.status != POStatus.PARTIAL:
+        raise ValidationError("Only a partly received order can be closed short. "
+                              "Cancel an order that has nothing received.")
+    short = ", ".join(f"{l.product.sku} {l.outstanding}" for l in po.lines if l.outstanding)
+    po.status = POStatus.CLOSED
+    po.close_reason = reason.strip()[:200]
+    audit(session, user, "close_short", "purchase_order", po.id,
+          f"{po.number}: not delivered {short} ({reason.strip()})")
     return po

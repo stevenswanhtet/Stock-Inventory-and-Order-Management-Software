@@ -58,3 +58,53 @@ def amount_in_words(amount: Decimal, currency: str = "MMK", decimals: int = 0) -
         if minor:
             text += f" and {int_to_words(minor)} {minor_name}"
     return text + " Only"
+
+
+# ---- Burmese ----------------------------------------------------------------------------------
+_MY_DIGITS = ["", "တစ်", "နှစ်", "သုံး", "လေး", "ငါး", "ခြောက်", "ခုနစ်", "ရှစ်", "ကိုး"]
+# Place names; the second form is used when more of the number follows (creaky tone),
+# e.g. 1,250 = တစ်ထောင့်နှစ်ရာ့ငါးဆယ်.
+_MY_PLACES = [(1_000_000, "သန်း", "သန်း"), (100_000, "သိန်း", "သိန်း"),
+              (10_000, "သောင်း", "သောင်း"), (1_000, "ထောင်", "ထောင့်"),
+              (100, "ရာ", "ရာ့"), (10, "ဆယ်", "ဆယ့်")]
+_KUTE = 10_000_000                      # ကုဋေ (ten million)
+
+MY_CURRENCY_NAMES = {
+    "MMK": ("ကျပ်", "ပြား"),
+    "USD": ("အမေရိကန်ဒေါ်လာ", "ဆင့်"),
+    "THB": ("ထိုင်းဘတ်", "စတန်"),
+    "SGD": ("စင်ကာပူဒေါ်လာ", "ဆင့်"),
+}
+
+
+def int_to_burmese(n: int) -> str:
+    """Burmese number words: 250000 -> 'နှစ်သိန်းငါးသောင်း'."""
+    if n == 0:
+        return "သုည"
+    if n < 0:
+        return "အနုတ် " + int_to_burmese(-n)
+    if n >= _KUTE:
+        high, rest = divmod(n, _KUTE)
+        return int_to_burmese(high) + "ကုဋေ" + (int_to_burmese(rest) if rest else "")
+    parts = []
+    for place, plain, joined in _MY_PLACES:
+        d, n = divmod(n, place)
+        if d:
+            parts.append(_MY_DIGITS[d] + (joined if n else plain))
+    if n:
+        parts.append(_MY_DIGITS[n])
+    return "".join(parts)
+
+
+def amount_in_burmese(amount: Decimal, currency: str = "MMK", decimals: int = 0) -> str:
+    """'ကျပ် နှစ်သိန်းငါးသောင်း တိတိ' (exactly two hundred and fifty thousand kyats)."""
+    major_name, minor_name = MY_CURRENCY_NAMES.get(currency.upper(), (currency.upper(), ""))
+    q = Decimal(1).scaleb(-decimals) if decimals else Decimal(1)
+    amount = Decimal(amount).quantize(q, rounding=ROUND_HALF_UP)
+    major = int(amount)
+    text = f"{major_name} {int_to_burmese(major)}"
+    if decimals:
+        minor = int((amount - major) * (10 ** decimals))
+        if minor:
+            return f"{text} {minor_name} {int_to_burmese(minor)}"
+    return text + " တိတိ"

@@ -55,8 +55,7 @@ def get_or_404(session: Session, model, obj_id: int, *, lock: bool = False):
     return obj
 
 
-def today() -> dt.date:
-    return dt.date.today()
+from ..clock import today  # noqa: E402,F401  (re-exported)
 
 
 def get_settings(session: Session) -> CompanySettings:
@@ -83,7 +82,10 @@ def to_decimal(value, field: str = "value") -> Decimal:
     return d
 
 
-DOC_PREFIX = {"SO": "SO", "PO": "PO", "INV": "INV"}
+# Long lists show the newest records only; search or filter to reach older ones.
+LIST_LIMIT = 1000
+
+DOC_PREFIX = {"SO": "SO", "PO": "PO", "INV": "INV", "SR": "SR"}
 
 
 def next_document_number(session: Session, doc_type: str, on: dt.date | None = None) -> str:

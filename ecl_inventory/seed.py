@@ -74,6 +74,8 @@ DEMO_STAFF = [
 ]
 
 
+DEMO_DEPARTMENT = {"rico1": "RICO", "rico2": "RICO", "euc1": "EUC", "euc2": "EUC"}
+
 TRIAL_START = dt.date(2026, 4, 1)      # sample history begins here
 
 # Products: (sku, name, generic, strength, form, pack, category, price, cost, tax %, reorder, department)
@@ -107,7 +109,12 @@ def _month_starts(first: dt.date, last: dt.date) -> list[dt.date]:
     return out
 
 
-def load_demo_data(session: Session, admin: CurrentUser) -> None:
+def _utc(day: dt.date, hour: int, minute: int) -> dt.datetime:
+    """A Myanmar office time on ``day``, as stored (UTC, Myanmar is UTC+6:30)."""
+    return dt.datetime.combine(day, dt.time(hour, minute)) - dt.timedelta(hours=6, minutes=30)
+
+
+def load_demo_data(session: Session, admin: CurrentUser, progress=None) -> None:
     """Trial data set: sales, purchases and stock from April 2026 to today on made-up records,
     so every screen and chart has content while the company tries the software. Stock is
     held in all five warehouses and sold from each of them. Marks the database as a trial
@@ -123,11 +130,15 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
     rng = random.Random(7)
     staff = {}
     for uname, full, role in DEMO_STAFF:
-        staff[uname] = users.to_current(users.create_user(
+        staff[uname] = users.create_user(
             session, admin, username=uname, full_name=full, role=role, password=DEMO_PASSWORD,
-            must_change_password=False))
+            must_change_password=False)
     wh = {w.code: w for w in session.scalars(select(Warehouse))}
     dept = {d.code: d for d in session.scalars(select(Department))}
+    for uname, code in DEMO_DEPARTMENT.items():            # each rep sells for one department
+        staff[uname].department_id = dept[code].id
+    session.flush()
+    staff = {k: users.to_current(u) for k, u in staff.items()}
 
     pmap, product_dept = {}, {}
     for sku, name, generic, strength, form, pack, cat, price, cost, tax, reorder, d in DEMO_PRODUCTS:
@@ -258,7 +269,7 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
                     left -= n
                 if left <= 0:
                     break
-        when = dt.datetime.combine(on, dt.time(15, 0))
+        when = _utc(on, 15, 0)
         for mv in session.scalars(select(StockMovement).where(StockMovement.id > before)):
             mv.timestamp = when
 
@@ -270,6 +281,8 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
                "Loyal customer"]
     invoices: list[tuple[int, dt.date, int]] = []
     for mi, m in enumerate(months):
+        if progress:
+            progress(f"Sample data: {m:%B %Y} ({mi + 1} of {len(months)} months)")
         ordered = m - dt.timedelta(days=12 if mi == 0 else 6)
         total: dict[str, float] = {}
         for mm in months[mi:mi + 2]:                     # what leaves the main warehouse
@@ -353,10 +366,10 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
     po_dates[po.id] = (t, None)
 
     # Orders in each workflow state
-    def order(cust, lines, ref="", sp="euc1", d="EUC", code="ND-MAIN"):
+    def order(cust, lines, ref="", sp="euc1", d="EUC", code="ND-MAIN", notes=""):
         return sales.save_order(session, staff[sp], customer_id=cmap[cust].id, warehouse_id=wh[code].id,
                                 lines=[sales.SOLineInput(pmap[k].id, q, disc) for k, q, disc in lines],
-                                customer_ref=ref, department_id=dept[d].id)
+                                customer_ref=ref, department_id=dept[d].id, notes=notes)
 
     o = order("C001", [("CTZ10", 20, 0), ("PCM500", 15, 0)], "PO-0458")
     sales.approve_order(session, staff["manager"], o.id)
@@ -367,18 +380,19 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
     sales.mark_picked(session, staff["warehouse"], o.id)         # ready to dispatch
     o = order("C003", [("AMX500", 30, 0), ("MET500", 5, 0)], sp="rico1", d="RICO")
     sales.approve_order(session, staff["manager"], o.id)         # waiting to be picked
-    order("C004", [("LOS50", 12, 0), ("AML5", 18, 0)], "SAK-1122", sp="rico1", d="RICO", code="PTN")  # draft
+    order("C004", [("LOS50", 12, 0), ("AML5", 18, 0)], "SAK-1122", sp="rico1", d="RICO", code="PTN",
+          notes="Deliver before 10am. Call the pharmacist (U Kyaw) on arrival.")  # draft
     order("C001", [("AMX500", 25, 0), ("MET500", 20, 2.5)], "PO-0461", sp="rico2", d="RICO")  # draft
 
     # Back-date the records so the history reads naturally.
     for po_id, (ordered, received) in po_dates.items():
         po = session.get(PurchaseOrder, po_id)
         po.order_date = ordered
-        po.created_at = dt.datetime.combine(ordered, dt.time(9, 30))
+        po.created_at = _utc(ordered, 9, 30)
         if po.approved_at:
-            po.approved_at = dt.datetime.combine(ordered, dt.time(14, 0))
+            po.approved_at = _utc(ordered, 14, 0)
         if received:
-            when = dt.datetime.combine(received, dt.time(11, 0))
+            when = _utc(received, 11, 0)
             for mv in session.scalars(select(StockMovement).where(StockMovement.reference == po.number)):
                 mv.timestamp = when
                 session.get(Batch, mv.batch_id).created_at = when
@@ -386,10 +400,41 @@ def load_demo_data(session: Session, admin: CurrentUser) -> None:
         inv = session.get(Invoice, inv_id)
         so = session.get(SalesOrder, inv.order_id)
         so.order_date = day
-        when = dt.datetime.combine(day, dt.time(10, 0))
+        when = _utc(day, 10, 0)
         for mv in session.scalars(select(StockMovement).where(
                 StockMovement.reference.in_([so.number, inv.number]))):
             mv.timestamp = when
+
+    # Damaged goods: one return refunded, one waiting for the supplier, and boxes on hold.
+    from .services import supplier_returns as sr_service
+    received = list(session.scalars(select(PurchaseOrder).where(PurchaseOrder.status == "RECEIVED")
+                                    .order_by(PurchaseOrder.id.desc())))[:6]
+    made = []
+    for po in received:
+        rows = [r for r in sr_service.returnable_stock(session, admin, po.id) if r.free >= 30]
+        if not rows:
+            continue
+        r = rows[0]
+        if len(made) == 0:
+            made.append(sr_service.create_return(
+                session, admin, po.id, [sr_service.ReturnLineInput(r.stock_level_id, 12)],
+                "Damaged on arrival", "Water damage on 12 boxes; supplier asked for photos"))
+            inventory.set_hold(session, admin, r.stock_level_id, 6, "Crushed boxes, checking with supplier")
+        elif len(made) == 1:
+            made.append(sr_service.create_return(
+                session, admin, po.id, [sr_service.ReturnLineInput(r.stock_level_id, 20)],
+                "Wrong item / strength", "Delivered the wrong strength"))
+            sr_service.settle(session, admin, made[-1].id, sr_service.SRStatus.REFUNDED,
+                              made[-1].total, method="Bank transfer", reference="KBZ-TT-55120")
+        else:
+            break
+    for i, ret in enumerate(made):                       # returned a few days after delivery
+        ret.return_date = t - dt.timedelta(days=9 - i * 4)
+        ret.created_at = _utc(ret.return_date, 15, 30)
+        if ret.settled_date:
+            ret.settled_date = t - dt.timedelta(days=2)
+        for mv in session.scalars(select(StockMovement).where(StockMovement.reference == ret.number)):
+            mv.timestamp = ret.created_at
 
     # Two products have run low, so the reorder alerts have something to show.
     for sku in ("CFX500", "SAL100"):

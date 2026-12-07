@@ -7,9 +7,9 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder
+from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder, utcnow
 from ..security import CurrentUser, Perm
-from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
+from .common import (LIST_LIMIT, ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
 from . import sales as sales_service
 from .sales import SOLineInput, SOStatus, price_lines
@@ -29,6 +29,7 @@ def create_invoice(session: Session, user: CurrentUser, order_id: int,
     invoicing can still agree a discount, e.g. for prompt payment)."""
     require(user, Perm.CREATE_INVOICES)
     order = get_or_404(session, SalesOrder, order_id, lock=True)
+    sales_service.check_visible(user, order)
     if issue_date and issue_date > today():
         raise ValidationError("Invoice date cannot be in the future.")
     if order.status != SOStatus.DISPATCHED:
@@ -130,10 +131,12 @@ def quick_invoice(session: Session, user: CurrentUser, *, department_id: int, cu
 
 def list_invoices(session: Session, user: CurrentUser, status: str | None = None,
                   search: str = "", customer_id: int | None = None,
-                  department_id: int | None = None, salesperson_id: int | None = None) -> list[Invoice]:
+                  department_id: int | None = None, salesperson_id: int | None = None,
+                  limit: int | None = LIST_LIMIT) -> list[Invoice]:
     require(user, Perm.VIEW_INVOICES)
     q = (select(Invoice).options(selectinload(Invoice.customer), selectinload(Invoice.order),
                                  selectinload(Invoice.salesperson), selectinload(Invoice.department))
+         .where(sales_service.visible_to(user, Invoice))
          .order_by(Invoice.id.desc()))
     if department_id:
         q = q.where(Invoice.department_id == department_id)
@@ -145,6 +148,8 @@ def list_invoices(session: Session, user: CurrentUser, status: str | None = None
         like = f"%{search.strip().lower()}%"
         q = q.join(Invoice.customer).where(
             (Invoice.number.ilike(like)) | (Customer.name.ilike(like)) | (Invoice.customer_ref.ilike(like)))
+    if limit and not status:
+        q = q.limit(limit)
     invoices = list(session.scalars(q))
     if status:
         t = today()
@@ -154,7 +159,9 @@ def list_invoices(session: Session, user: CurrentUser, status: str | None = None
 
 def get_invoice(session: Session, user: CurrentUser, invoice_id: int) -> Invoice:
     require(user, Perm.VIEW_INVOICES)
-    return get_or_404(session, Invoice, invoice_id)
+    inv = get_or_404(session, Invoice, invoice_id)
+    sales_service.check_visible(user, inv)
+    return inv
 
 
 def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amount,
@@ -162,6 +169,7 @@ def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amou
                    reference: str = "", note: str = "") -> Payment:
     require(user, Perm.RECORD_PAYMENTS)
     inv = get_or_404(session, Invoice, invoice_id, lock=True)
+    sales_service.check_visible(user, inv)
     decimals = get_settings(session).currency_decimals
     amount = round_money(to_decimal(amount, "Amount"), decimals)
     if amount <= 0:
@@ -182,14 +190,19 @@ def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amou
 
 
 def void_payment(session: Session, user: CurrentUser, payment_id: int, reason: str) -> None:
-    """Remove a payment recorded in error (Manager/Admin)."""
+    """Cancel a payment recorded in error (Manager/Admin). It stays on record, marked void."""
     require(user, Perm.VIEW_FINANCIAL_REPORTS, Perm.RECORD_PAYMENTS)
     if not reason.strip():
         raise ValidationError("A reason is required to void a payment.")
     payment = get_or_404(session, Payment, payment_id)
+    if payment.voided:
+        raise ValidationError("This payment has already been voided.")
     inv = get_or_404(session, Invoice, payment.invoice_id, lock=True)
-    inv.amount_paid = inv.amount_paid - payment.amount
-    inv.payments.remove(payment)
+    payment.voided = True
+    payment.voided_at = utcnow()
+    payment.voided_by_id = user.id
+    payment.void_reason = reason.strip()[:200]
+    inv.amount_paid = sum((p.amount for p in inv.payments if not p.voided), Decimal(0))
     session.flush()
     audit(session, user, "void_payment", "invoice", inv.id,
           f"{inv.number}: voided {payment.amount:,} ({reason.strip()})")

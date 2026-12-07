@@ -16,6 +16,10 @@ STATUS_COLOURS = {
     # sales / purchase orders
     "DRAFT": "#6B7280", "APPROVED": "#1D4ED8", "PICKED": "#7C3AED", "DISPATCHED": "#B45309",
     "INVOICED": BRAND, "CANCELLED": "#9CA3AF", "PARTIALLY RECEIVED": "#B45309", "RECEIVED": BRAND,
+    "CLOSED SHORT": "#6B7280",
+    # supplier returns
+    "Awaiting refund": "#B91C1C", "Refunded": BRAND, "Credit from supplier": "#1D4ED8",
+    "Replaced": BRAND, "Credit used": "#6B7280",
     # invoices
     "UNPAID": "#1D4ED8", "PARTIALLY PAID": "#B45309", "OVERDUE": "#B91C1C", "PAID": BRAND,
 }
@@ -40,6 +44,7 @@ QToolTip {{ background: #1F2A24; color: white; border: none; padding: 5px 8px; b
 /* Top bar */
 #TopBar {{ background: white; border-bottom: 1px solid {BORDER}; }}
 #PageTitle {{ font-size: 16pt; font-weight: 600; color: {BRAND_DARK}; }}
+#SectionTitle {{ font-weight: 600; color: {BRAND_DARK}; padding-top: 2px; }}
 #UserLabel {{ color: {MUTED}; }}
 QPushButton#TopButton, QToolButton#TopButton {{ background: transparent; border: 1px solid transparent;
     border-radius: 6px; padding: 6px 12px; color: #33433A; }}

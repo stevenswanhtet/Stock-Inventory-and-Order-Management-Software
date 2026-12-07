@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Callable, Iterable
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDateEdit,
                                QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QComplet
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import db
+from ..clock import today as _today
 from ..security import CurrentUser, Perm
 from ..services.common import ServiceError
 from .style import DANGER_BG, STATUS_COLOURS, WARN_BG
@@ -115,7 +116,8 @@ def fmt_date(d: dt.date | dt.datetime | None) -> str:
     if d is None:
         return ""
     if isinstance(d, dt.datetime):
-        return d.strftime("%d %b %Y %H:%M")
+        from ..clock import to_local
+        return to_local(d).strftime("%d %b %Y %H:%M")      # stored in UTC, shown in local time
     return d.strftime("%d %b %Y")
 
 
@@ -216,6 +218,8 @@ class DataTable(QTableWidget):
         self.setSortingEnabled(True)
         hdr = self.horizontalHeader()
         hdr.setSortIndicator(-1, Qt.AscendingOrder)  # keep the service's ordering until clicked
+        hdr.setSortIndicatorShown(True)
+        hdr.setToolTip("Click a heading to sort by it; click again to reverse")
         hdr.setHighlightSections(False)
         for i, c in enumerate(columns):
             if c.stretch:
@@ -315,7 +319,7 @@ class DataTable(QTableWidget):
 
 
 def expiry_colour(expiry: dt.date, warning_days: int) -> str | None:
-    days = (expiry - dt.date.today()).days
+    days = (expiry - _today()).days
     if days <= 0:
         return DANGER_BG
     if days <= warning_days:
@@ -336,7 +340,7 @@ def date_edit(value: dt.date | None = None, allow_blank: bool = False) -> QDateE
         w.setMinimumDate(QDate(2000, 1, 1))
         w.setDate(QDate(2000, 1, 1) if value is None else QDate(value.year, value.month, value.day))
     else:
-        v = value or dt.date.today()
+        v = value or _today()
         w.setDate(QDate(v.year, v.month, v.day))
     return w
 
@@ -533,10 +537,74 @@ class Page(QWidget):
         self.layout_.addLayout(bar)
         return bar
 
+    def limit_label(self) -> QLabel:
+        """A quiet line under a list, shown only when the list was cut at the newest records."""
+        lab = QLabel()
+        lab.setObjectName("Hint")
+        lab.setVisible(False)
+        self.layout_.addWidget(lab)
+        return lab
+
+    @staticmethod
+    def show_limit(label: QLabel, shown: int, limit: int) -> None:
+        label.setVisible(shown >= limit)
+        label.setText(f"Showing the newest {limit:,}. Use search or the filters to find older records.")
+
     def search_box(self, placeholder: str = "Search...") -> QLineEdit:
         box = QLineEdit()
         box.setPlaceholderText(placeholder)
         box.setClearButtonEnabled(True)
         box.setMinimumWidth(260)
-        box.textChanged.connect(lambda _t: self.refresh())
+        # Wait until typing pauses, so a cloud database is not asked once per key press.
+        timer = QTimer(box)
+        timer.setSingleShot(True)
+        timer.setInterval(350)
+        timer.timeout.connect(self.refresh)
+        box.textChanged.connect(lambda _t: timer.start())
         return box
+
+    def sort_box(self, table: "DataTable", options: list[tuple[str, int, bool]],
+                 key: str | None = None) -> QComboBox:
+        """A 'Sort by' menu for ``table``: (label, column, descending). The choice is kept
+        between sessions; clicking a column heading also sorts (shown as 'Column heading')."""
+        from PySide6.QtCore import QSettings
+        combo = QComboBox()
+        combo.setToolTip("Sort the list. You can also click any column heading; click it again "
+                         "to reverse the order.")
+        for label, col, desc in options:
+            combo.addItem(f"Sort: {label}", (col, desc))
+        combo.addItem("Sort: column heading", None)
+        prefs = QSettings("Eucalyptus", "Inventory")
+        key = f"sort/{key or type(self).__name__}"
+        busy = [False]
+
+        def apply(_i=None):
+            data = combo.currentData()
+            if data is None:
+                return
+            busy[0] = True
+            table.sortByColumn(data[0], Qt.DescendingOrder if data[1] else Qt.AscendingOrder)
+            busy[0] = False
+            prefs.setValue(key, combo.currentIndex())
+
+        def header_clicked(col, order):
+            if busy[0]:
+                return
+            for i in range(combo.count() - 1):
+                c, d = combo.itemData(i)
+                if c == col and d == (order == Qt.DescendingOrder):
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(i)
+                    combo.blockSignals(False)
+                    prefs.setValue(key, i)
+                    return
+            combo.blockSignals(True)
+            combo.setCurrentIndex(combo.count() - 1)
+            combo.blockSignals(False)
+        combo.currentIndexChanged.connect(apply)
+        table.horizontalHeader().sortIndicatorChanged.connect(header_clicked)
+        saved = int(prefs.value(key, 0) or 0)
+        combo.setCurrentIndex(saved if 0 <= saved < combo.count() - 1 else 0)
+        table.sort_default = apply
+        apply()
+        return combo

@@ -254,6 +254,8 @@ class Detail:
     stock: list[StockRow]
     show_costs: bool
     currency: str
+    # previous-period net sales for each split entry: {dim: {key: amount}}
+    split_prev: dict = field(default_factory=dict)
 
 
 AGE_BUCKETS = ("Not due", "1-30 days", "31-60 days", "61-90 days", "90+ days")
@@ -305,6 +307,7 @@ def detail(session: Session, user: CurrentUser, dim: str, key: int | None,
     trend, trend_qty = [Z] * 12, [0] * 12
     row = Row(key, name)
     split_sums = {d: defaultdict(lambda: Z) for d in DIMS if d != dim}
+    split_prev = {d: defaultdict(lambda: Z) for d in DIMS if d != dim}
     in_period: dict[int, Decimal] = defaultdict(lambda: Z)
     for f in facts:
         if trend_start <= f.date <= p.end:
@@ -318,6 +321,8 @@ def detail(session: Session, user: CurrentUser, dim: str, key: int | None,
                 sums[_key(f, d)] += f.net
         elif p.prev_start <= f.date <= p.prev_end:
             row.prev += f.net
+            for d, sums in split_prev.items():
+                sums[_key(f, d)] += f.net
     if sc.show_costs:
         row.margin = row.net - row.cost
     splits = {}
@@ -361,7 +366,8 @@ def detail(session: Session, user: CurrentUser, dim: str, key: int | None,
             stock_rows.append(StockRow(lvl.warehouse.label, lvl.batch.batch_no, lvl.batch.expiry_date,
                                        lvl.quantity, unit * lvl.quantity if sc.show_costs else None))
     return Detail(dim, key, name, info, p, row, months, trend, trend_qty, splits, invoices, ageing,
-                  stock_rows, sc.show_costs, get_settings(session).currency_code)
+                  stock_rows, sc.show_costs, get_settings(session).currency_code,
+                  {d: dict(v) for d, v in split_prev.items()})
 
 
 def invoice_lines(session: Session, user: CurrentUser,

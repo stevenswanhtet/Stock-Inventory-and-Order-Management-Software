@@ -21,6 +21,7 @@ class MovementType:
     TRANSFER_IN = "TRANSFER_IN"
     DISPATCH = "DISPATCH"
     OPENING = "OPENING"
+    SUPPLIER_RETURN = "SUPPLIER_RETURN"
 
 
 ADJUSTMENT_REASONS = [
@@ -49,10 +50,10 @@ def _lock_level(session: Session, batch_id: int, warehouse_id: int, create: bool
 
 def _move(session: Session, user: CurrentUser | None, level: StockLevel, qty: int, mtype: str,
           reference: str = "", note: str = "") -> None:
-    if level.quantity + qty < level.reserved:
+    if level.quantity + qty < level.reserved + (level.held or 0):
         raise InsufficientStock(
-            f"Cannot remove {abs(qty)}: only {level.quantity - level.reserved} unreserved "
-            f"in batch {level.batch.batch_no} at {level.warehouse.code}.")
+            f"Cannot remove {abs(qty)}: only {level.quantity - level.reserved - (level.held or 0)} "
+            f"free (not reserved or on hold) in batch {level.batch.batch_no} at {level.warehouse.code}.")
     level.quantity += qty
     session.add(StockMovement(
         user_id=user.id if user else None, batch_id=level.batch_id, warehouse_id=level.warehouse_id,
@@ -90,8 +91,10 @@ def receive_stock(session: Session, user: CurrentUser | None, *, product_id: int
                   batch_no: str, expiry_date: dt.date, quantity: int,
                   manufacture_date: dt.date | None = None, unit_cost: Decimal | None = None,
                   reference: str = "", note: str = "",
-                  movement_type: str = MovementType.RECEIPT) -> StockLevel:
-    """Add stock for a batch. Used by PO receiving and opening balances."""
+                  movement_type: str = MovementType.RECEIPT, hold: int = 0) -> StockLevel:
+    """Add stock for a batch. Used by PO receiving and opening balances.
+
+    ``hold``: how many of the received units to keep apart (e.g. damaged on arrival)."""
     if user is not None:
         require(user, Perm.RECEIVE_GOODS)
     if quantity <= 0:
@@ -105,7 +108,32 @@ def receive_stock(session: Session, user: CurrentUser | None, *, product_id: int
     batch = get_or_create_batch(session, product.id, batch_no, expiry_date, manufacture_date, unit_cost)
     level = _lock_level(session, batch.id, wh.id, create=True)
     assert level is not None
+    if not 0 <= hold <= quantity:
+        raise ValidationError("The quantity put on hold must be between 0 and the quantity received.")
     _move(session, user, level, quantity, movement_type, reference, note)
+    if hold:
+        level.held = (level.held or 0) + hold
+        session.flush()
+    return level
+
+
+def set_hold(session: Session, user: CurrentUser, stock_level_id: int, delta: int,
+             reason: str = "") -> StockLevel:
+    """Put stock on hold (``delta`` > 0) or release it back to sellable stock (``delta`` < 0)."""
+    require(user, Perm.ADJUST_STOCK)
+    if delta == 0:
+        raise ValidationError("Enter a quantity.")
+    level = get_or_404(session, StockLevel, stock_level_id, lock=True)
+    held = level.held or 0
+    if delta > 0 and delta > level.quantity - level.reserved - held:
+        raise InsufficientStock(f"Only {level.quantity - level.reserved - held} free units can be put on hold.")
+    if delta < 0 and -delta > held:
+        raise ValidationError(f"Only {held} units are on hold.")
+    level.held = held + delta
+    session.flush()
+    audit(session, user, "hold" if delta > 0 else "release_hold", "stock", level.id,
+          f"{level.batch.product.sku} batch {level.batch.batch_no} @ {level.warehouse.code}: "
+          f"{'held' if delta > 0 else 'released'} {abs(delta)}" + (f" ({reason.strip()})" if reason.strip() else ""))
     return level
 
 
@@ -182,10 +210,11 @@ class StockRow:
     quantity: int
     reserved: int
     unit_cost: Decimal
+    held: int = 0
 
     @property
     def available(self) -> int:
-        return self.quantity - self.reserved
+        return self.quantity - self.reserved - self.held
 
     def days_to_expiry(self, on: dt.date | None = None) -> int:
         return (self.expiry_date - (on or today())).days
@@ -217,7 +246,7 @@ def list_stock(session: Session, user: CurrentUser, *, search: str = "",
         b, p = lvl.batch, lvl.batch.product
         rows.append(StockRow(lvl.id, p.id, p.sku, p.display_name, p.unit, b.batch_no, b.expiry_date,
                              lvl.warehouse_id, lvl.warehouse.code, lvl.quantity, lvl.reserved,
-                             b.unit_cost))
+                             b.unit_cost, lvl.held or 0))
     return rows
 
 
@@ -228,7 +257,7 @@ def sellable_cutoff(session: Session) -> dt.date:
 
 def available_to_sell(session: Session, product_id: int, warehouse_id: int) -> int:
     cutoff = sellable_cutoff(session)
-    q = (select(func.coalesce(func.sum(StockLevel.quantity - StockLevel.reserved), 0))
+    q = (select(func.coalesce(func.sum(StockLevel.quantity - StockLevel.reserved - StockLevel.held), 0))
          .join(StockLevel.batch)
          .where(Batch.product_id == product_id, StockLevel.warehouse_id == warehouse_id,
                 Batch.expiry_date > cutoff))
@@ -247,7 +276,8 @@ def allocate_fefo(session: Session, product_id: int, warehouse_id: int,
     levels = list(session.scalars(
         select(StockLevel).join(StockLevel.batch)
         .where(Batch.product_id == product_id, StockLevel.warehouse_id == warehouse_id,
-               Batch.expiry_date > cutoff, StockLevel.quantity > StockLevel.reserved)
+               Batch.expiry_date > cutoff,
+               StockLevel.quantity > StockLevel.reserved + StockLevel.held)
         .order_by(Batch.expiry_date, Batch.id)
         .with_for_update(of=StockLevel)
     ))
@@ -256,7 +286,7 @@ def allocate_fefo(session: Session, product_id: int, warehouse_id: int,
     for lvl in levels:
         if remaining <= 0:
             break
-        take = min(lvl.quantity - lvl.reserved, remaining)
+        take = min(lvl.quantity - lvl.reserved - (lvl.held or 0), remaining)
         if take > 0:
             picks.append((lvl, take))
             remaining -= take

@@ -6,6 +6,7 @@
     python -m ecl_inventory init-db --demo       # also load sample data
     python -m ecl_inventory setup-live --owner-url "postgresql://doadmin:...@host:25060/ecl_inventory"
     python -m ecl_inventory upgrade-db --owner-url "..."   # after installing a new version
+    python -m ecl_inventory new-app-password --owner-url "..."   # e.g. after a lost laptop
 """
 from __future__ import annotations
 
@@ -58,6 +59,23 @@ def _setup_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def _new_app_password(args: argparse.Namespace) -> int:
+    from .live import new_app_password
+
+    owner = args.owner_url or getpass.getpass("Database owner connection URL: ")
+    url, pw = new_app_password(owner, args.app_password)
+    print("The staff login (ecl_app) has a new password. The old one no longer works.")
+    print(f"  New connection for staff PCs:\n    {url.replace(pw, '*****')}")
+    print("  New database password for ecl_app (copy it exactly, no spaces):")
+    print(f"\n      {pw}\n")
+    print("  On every PC: sign-in screen > Connection... > enter the new password.")
+    if args.write_config:
+        from .config import save_database_url
+        save_database_url(url)
+        print("  Saved as this PC's connection.")
+    return 0
+
+
 def _upgrade(args: argparse.Namespace) -> int:
     from .live import upgrade_live
 
@@ -90,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("dashboard", help="start the read-only EOS Dashboard app (Managers/Admins)")
     p = sub.add_parser("upgrade-db", help="upgrade the database after installing a new version")
     p.add_argument("--owner-url", help="owner/admin connection URL (or a sqlite: URL)")
+    p = sub.add_parser("new-app-password", help="give the staff database login a new password")
+    p.add_argument("--owner-url", help="owner/admin connection URL")
+    p.add_argument("--app-password", help="the new password (random if omitted)")
+    p.add_argument("--write-config", action="store_true", help="use the new password on this PC")
     args = parser.parse_args(argv)
 
     if args.cmd == "init-db":
@@ -98,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         return _setup_live(args)
     if args.cmd == "upgrade-db":
         return _upgrade(args)
+    if args.cmd == "new-app-password":
+        return _new_app_password(args)
     if args.cmd == "dashboard":
         from .ui.dashboard_app import run as run_dashboard
         return run_dashboard()

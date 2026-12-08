@@ -133,6 +133,21 @@ def setup_live(owner_url: str, admin_user: str, admin_password: str, app_passwor
     return app_url(owner_url, app_password), app_password
 
 
+def new_app_password(owner_url: str, app_password: str | None = None) -> tuple[str, str]:
+    """Give the ``ecl_app`` login a new password (e.g. after a laptop with the app is lost).
+    Every PC then needs the new connection. Returns (app connection URL, new password)."""
+    from . import db
+
+    owner_url = normalise_url(owner_url)
+    engine = db.init_engine(owner_url)
+    if engine.dialect.name != "postgresql":
+        raise SystemExit("new-app-password is for a PostgreSQL server.")
+    app_password = app_password or secrets.token_urlsafe(18)
+    with engine.begin() as conn:
+        grant_app_role(conn, app_password)
+    return app_url(owner_url, app_password), app_password
+
+
 def upgrade_live(owner_url: str) -> tuple[int | None, int]:
     from . import db
 

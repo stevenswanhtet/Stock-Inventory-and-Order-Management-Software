@@ -16,16 +16,24 @@ _url: str | None = None
 
 
 def make_engine(url: str, read_only: bool = False) -> Engine:
-    """``read_only``: every connection refuses writes (used by the EOS Dashboard app)."""
+    """``read_only``: every transaction refuses writes (used by the EOS Dashboard app).
+
+    Works directly against PostgreSQL and through a connection pooler in transaction mode
+    (e.g. a DigitalOcean connection pool): no server-side prepared statements, no session
+    settings, and at most a few connections per PC."""
     kwargs: dict = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
     else:
         # Give up after 10 s instead of hanging when the internet is down.
-        kwargs["connect_args"] = {"connect_timeout": 10, "application_name": "EucalyptusInventory"}
-        if read_only:
-            kwargs["connect_args"]["options"] = "-c default_transaction_read_only=on"
+        kwargs["connect_args"] = {"connect_timeout": 10, "application_name": "EucalyptusInventory",
+                                  "prepare_threshold": None}
+        kwargs.update(pool_size=2, max_overflow=3, pool_recycle=1800)
     engine = create_engine(url, **kwargs)
+    if read_only and not url.startswith("sqlite"):
+        @event.listens_for(engine, "begin")
+        def _read_only(conn):  # pragma: no cover - PostgreSQL only
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
         def _fk_on(dbapi_conn, _record):  # pragma: no cover - trivial

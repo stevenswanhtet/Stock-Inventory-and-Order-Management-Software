@@ -21,7 +21,7 @@ from ..models import (Batch, PurchaseOrder, StockLevel, StockMovement, Supplier,
                       SupplierReturnLine)
 from ..security import CurrentUser, Perm
 from . import inventory
-from .common import (ValidationError, audit, get_or_404, get_settings, next_document_number,
+from .common import (LIST_LIMIT, ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
 from .purchasing import POStatus
 
@@ -153,7 +153,7 @@ def list_returns(session: Session, user: CurrentUser, status: str | None = None,
         like = f"%{search.strip().lower()}%"
         q = q.join(SupplierReturn.supplier).where(
             SupplierReturn.number.ilike(like) | Supplier.name.ilike(like))
-    return list(session.scalars(q))
+    return list(session.scalars(q.limit(LIST_LIMIT)))
 
 
 def _awaiting(session: Session, return_id: int) -> SupplierReturn:
@@ -246,14 +246,6 @@ def use_credit(session: Session, user: CurrentUser, return_id: int, po_number: s
     return sr
 
 
-def open_credit(session: Session, supplier_id: int) -> Decimal:
-    """Credit the supplier owes us that has not been used on an order yet."""
-    return sum((sr.settled_amount for sr in session.scalars(
-        select(SupplierReturn).where(SupplierReturn.supplier_id == supplier_id,
-                                     SupplierReturn.status == SRStatus.CREDITED,
-                                     SupplierReturn.credit_used_on == ""))), Decimal(0))
-
-
 @dataclass
 class SupplierReturnSummary:
     supplier: str
@@ -289,7 +281,3 @@ def summary(session: Session, user: CurrentUser, start: dt.date | None = None,
             r.replaced += sr.settled_amount
     return sorted(rows.values(), key=lambda r: (r.awaiting, r.value), reverse=True)
 
-
-__all__ = ["SRStatus", "RETURN_REASONS", "REFUND_METHODS", "Returnable", "ReturnLineInput",
-           "returnable_stock", "create_return", "list_returns", "settle", "receive_replacement",
-           "use_credit", "open_credit", "summary"]

@@ -19,7 +19,6 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollA
 from ...security import Perm
 from ...services import analytics, explore, reports
 from .. import overview as ov
-from ..charts import ORDINAL, SERIES, bar_chart, scale_for
 from ..widgets import Page, run_service
 
 RANK_ROWS = 8          # rows per ranked panel; "Table" lists everyone
@@ -33,42 +32,6 @@ def span(start: dt.date, end: dt.date, year: bool = False) -> str:
     if start.year == end.year:
         return f"{start.day} {start:%b} – {end.day} {end:%b}{y}"
     return f"{start.day} {start:%b %Y} – {end.day} {end:%b %Y}"
-
-
-# Used by the drill-down tabs (explorer.py) ------------------------------------------------
-class Tile(QFrame):
-    """Hero-number tile: big value, label, and an optional secondary line."""
-
-    def __init__(self, label: str, on_click: Callable[[], None] | None = None):
-        super().__init__()
-        self.setObjectName("Card")
-        self.setMinimumHeight(104)
-        self.on_click = on_click
-        if on_click:
-            self.setCursor(Qt.PointingHandCursor)
-        lay = QVBoxLayout(self)
-        lay.setSpacing(2)
-        self.label = QLabel(label)
-        self.label.setObjectName("CardLabel")
-        self.value = QLabel("-")
-        self.value.setObjectName("CardValue")
-        self.note = QLabel("")
-        self.note.setObjectName("Hint")
-        self.note.setWordWrap(True)
-        lay.addWidget(self.label)
-        lay.addWidget(self.value)
-        lay.addWidget(self.note)
-        lay.addStretch(1)
-
-    def set(self, value: str, note: str = "", alert: bool = False) -> None:
-        self.value.setText(value)
-        self.note.setText(note)
-        self.value.setStyleSheet("color:#B91C1C;" if alert else "")
-
-    def mousePressEvent(self, e):  # noqa: N802
-        if self.on_click:
-            self.on_click()
-        super().mousePressEvent(e)
 
 
 class DashboardPage(Page):
@@ -364,7 +327,7 @@ class DashboardPage(Page):
             by_dept = self.seg.value == "dept" and len(d.departments) > 1
             if by_dept:
                 series = [(name, d.monthly[name][first:],
-                           QColor(SERIES[d.colour_order.index(name) % len(SERIES)])) for name in d.departments]
+                           QColor(ov.SERIES[d.colour_order.index(name) % len(ov.SERIES)])) for name in d.departments]
             else:
                 series = [("Net sales", [sum(d.monthly[n][i] for n in d.departments)
                                          for i in range(first, len(d.months))], ov.MONEY)]
@@ -495,44 +458,3 @@ class DashboardPage(Page):
     def pdf_header(self) -> str:
         return f"{self.ctx.company_name} – Overview – {self._print_scope}"
 
-
-def _ageing_chart(cats, vals, cur, scale, full, on_click=None):
-    """Receivables age buckets: one hue ramp, light (not yet due) -> dark (oldest).
-
-    QBarSet colours a whole set, so each bucket gets its own set holding a single
-    non-zero value in a stacked series; the bars still line up with their categories.
-    """
-    from PySide6.QtCharts import QStackedBarSeries
-    from PySide6.QtGui import QColor, QCursor, QPen
-    from PySide6.QtWidgets import QToolTip
-    from PySide6.QtCharts import QBarSet
-    chart, unit = bar_chart(cats, [("Amount owed", vals, ORDINAL[2])], money=True, currency=cur,
-                            font_scale=scale, fmt_full=full)
-    old = chart.series()[0]
-    axes = chart.axes()
-    div = scale_for([float(v) for v in vals], True, cur)[0]
-    chart.removeSeries(old)
-    stacked = QStackedBarSeries()
-    for i, (c, v) in enumerate(zip(cats, vals)):
-        bs = QBarSet(c)
-        for j in range(len(cats)):
-            bs.append(float(v) / div if j == i else 0.0)   # noqa: E501
-        bs.setColor(QColor(ORDINAL[i % len(ORDINAL)]))
-        bs.setPen(QPen(Qt.NoPen))
-
-        def on_hover(state, _index, _c=c, _v=v):
-            if state:
-                QToolTip.showText(QCursor.pos(), f"{_c}\n{full(float(_v))}"
-                                  + ("\nClick to see who owes it" if on_click else ""))
-            else:
-                QToolTip.hideText()
-        bs.hovered.connect(on_hover)
-        if on_click:
-            bs.clicked.connect(lambda _i: on_click())
-        stacked.append(bs)
-    stacked.setBarWidth(0.62)
-    chart.addSeries(stacked)
-    for ax in axes:
-        stacked.attachAxis(ax)
-    chart.legend().setVisible(False)
-    return chart, unit

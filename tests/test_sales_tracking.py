@@ -10,7 +10,7 @@ from ecl_inventory import db
 from ecl_inventory.invoice_pdf import invoice_pdf_bytes
 from ecl_inventory.models import Invoice, StockLevel
 from ecl_inventory.security import Role
-from ecl_inventory.services import analytics, catalog, invoicing, reports, sales, users
+from ecl_inventory.services import analytics, catalog, explore, invoicing, reports, sales, users
 from ecl_inventory.services.common import (InsufficientStock, PermissionDenied, ValidationError,
                                            get_settings)
 from ecl_inventory.services.sales import SOLineInput, SOStatus
@@ -123,16 +123,17 @@ def test_sales_figures_own_only_for_sales_staff(world):
         run(reports.sales_by, w["warehouse"], start, t)
 
     d = run(analytics.meeting_data, w["sales"], "this_month")
-    assert d.net_sales == Decimal("3000") and d.scope_label == "My sales" and not d.by_salesperson
+    assert d.net_sales == Decimal("3000") and d.scope_label == "My sales"
     with pytest.raises(PermissionDenied):
         run(analytics.meeting_data, w["sales"], "this_month", salesperson_id=other.id)
     m = run(analytics.meeting_data, w["manager"], "this_month")
     assert m.net_sales == Decimal("10000") and m.invoice_count == 2
     assert m.gross_margin == Decimal("4000")           # (1000 - 600) x 10
-    assert dict(m.by_salesperson) == {"Second Seller": Decimal("7000"), "Sales / Order staff": Decimal("3000")}
+    assert {r.name: r.net for r in run(explore.breakdown, w["manager"], "salesperson", "this_month").rows} \
+        == {"Second Seller": Decimal("7000"), "Sales / Order staff": Decimal("3000")}
     assert m.monthly["Eucalyptus"][-1] == Decimal("10000")
     assert m.outstanding == Decimal("10000") and m.overdue == 0
-    assert sum(v for _n, v in m.stock_by_warehouse) == m.stock_total == Decimal(90 * 600)
+    assert m.stock_total == Decimal(90 * 600)
     wh = run(analytics.meeting_data, w["warehouse"], "this_month")
     assert not wh.show_sales and wh.net_sales == 0 and wh.stock_total == 90   # units, no costs
 

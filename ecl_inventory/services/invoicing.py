@@ -4,18 +4,32 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder, utcnow
+from ..models import Customer, Invoice, InvoiceLine, Payment, SalesOrder, open_invoice, utcnow
 from ..security import CurrentUser, Perm
 from .common import (LIST_LIMIT, ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
+from . import inventory
 from . import sales as sales_service
 from .sales import SOLineInput, SOStatus, price_lines
 
 PAYMENT_METHODS = ["Bank transfer", "Cash", "Cheque", "Mobile payment", "Other"]
-INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID"]
+INVOICE_STATUSES = ["UNPAID", "PARTIALLY PAID", "OVERDUE", "PAID", "CANCELLED"]
+
+
+def _status_condition(status: str, on: dt.date):
+    """SQL condition matching ``Invoice.status_on(on) == status``."""
+    live = Invoice.cancelled_at.is_(None)
+    owed = open_invoice()
+    return {
+        "CANCELLED": Invoice.cancelled_at.is_not(None),
+        "PAID": and_(live, Invoice.total <= Invoice.amount_paid),
+        "OVERDUE": and_(owed, Invoice.due_date < on),
+        "PARTIALLY PAID": and_(owed, Invoice.due_date >= on, Invoice.amount_paid > 0),
+        "UNPAID": and_(owed, Invoice.due_date >= on, Invoice.amount_paid <= 0),
+    }[status]
 
 
 def create_invoice(session: Session, user: CurrentUser, order_id: int,
@@ -148,13 +162,11 @@ def list_invoices(session: Session, user: CurrentUser, status: str | None = None
         like = f"%{search.strip().lower()}%"
         q = q.join(Invoice.customer).where(
             (Invoice.number.ilike(like)) | (Customer.name.ilike(like)) | (Invoice.customer_ref.ilike(like)))
-    if limit and not status:
-        q = q.limit(limit)
-    invoices = list(session.scalars(q))
     if status:
-        t = today()
-        invoices = [i for i in invoices if i.status_on(t) == status]
-    return invoices
+        q = q.where(_status_condition(status, today()))
+    if limit:
+        q = q.limit(limit)
+    return list(session.scalars(q))
 
 
 def get_invoice(session: Session, user: CurrentUser, invoice_id: int) -> Invoice:
@@ -170,6 +182,8 @@ def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amou
     require(user, Perm.RECORD_PAYMENTS)
     inv = get_or_404(session, Invoice, invoice_id, lock=True)
     sales_service.check_visible(user, inv)
+    if inv.cancelled_at:
+        raise ValidationError(f"{inv.number} has been cancelled.")
     decimals = get_settings(session).currency_decimals
     amount = round_money(to_decimal(amount, "Amount"), decimals)
     if amount <= 0:
@@ -189,7 +203,7 @@ def record_payment(session: Session, user: CurrentUser, invoice_id: int, *, amou
     return payment
 
 
-def void_payment(session: Session, user: CurrentUser, payment_id: int, reason: str) -> None:
+def void_payment(session: Session, user: CurrentUser, payment_id: int, reason: str) -> Payment:
     """Cancel a payment recorded in error (Manager/Admin). It stays on record, marked void."""
     require(user, Perm.VIEW_FINANCIAL_REPORTS, Perm.RECORD_PAYMENTS)
     if not reason.strip():
@@ -206,3 +220,37 @@ def void_payment(session: Session, user: CurrentUser, payment_id: int, reason: s
     session.flush()
     audit(session, user, "void_payment", "invoice", inv.id,
           f"{inv.number}: voided {payment.amount:,} ({reason.strip()})")
+    return payment
+
+
+def cancel_invoice(session: Session, user: CurrentUser, invoice_id: int, reason: str) -> Invoice:
+    """Cancel an invoice issued by mistake (Managers/Admins).
+
+    Only an invoice with no payments counted can be cancelled (void its payments first). The
+    goods go back to the batches and warehouse they were sent from, the order is marked
+    cancelled, and the invoice stays on record with its number, marked CANCELLED, so the
+    numbering has no gaps. It no longer counts in sales or money owed."""
+    require(user, Perm.CANCEL_INVOICES)
+    if not reason.strip():
+        raise ValidationError("Give the reason for cancelling the invoice.")
+    inv = get_or_404(session, Invoice, invoice_id, lock=True)
+    if inv.cancelled_at:
+        raise ValidationError(f"{inv.number} is already cancelled.")
+    if inv.amount_paid > 0:
+        raise ValidationError(f"{inv.number} has payments recorded. Void the payments first "
+                              "(Payments, then Void selected payment), then cancel the invoice.")
+    order = get_or_404(session, SalesOrder, inv.order_id, lock=True)
+    returned = 0
+    for line in order.lines:
+        for alloc in line.allocations:
+            inventory.put_back(session, user, alloc.stock_level_id, alloc.quantity, inv.number,
+                               f"Invoice cancelled: {reason.strip()}"[:200])
+            returned += alloc.quantity
+    inv.cancelled_at = utcnow()
+    inv.cancelled_by_id = user.id
+    inv.cancel_reason = reason.strip()[:200]
+    order.status = SOStatus.CANCELLED
+    session.flush()
+    audit(session, user, "cancel", "invoice", inv.id,
+          f"{inv.number} ({order.number}): {returned} units back in stock. {reason.strip()}")
+    return inv

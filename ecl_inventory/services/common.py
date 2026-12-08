@@ -7,6 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..clock import today  # noqa: F401  (re-exported for the services)
 from ..models import AuditLog, CompanySettings, DocumentSequence
 from ..security import CurrentUser, Perm
 
@@ -40,11 +41,6 @@ def require(user: CurrentUser, *perms: Perm) -> None:
         )
 
 
-def require_any(user: CurrentUser, *perms: Perm) -> None:
-    if not any(user.can(p) for p in perms):
-        raise PermissionDenied(f"Your role ({user.role.label}) is not allowed to do this.")
-
-
 def get_or_404(session: Session, model, obj_id: int, *, lock: bool = False):
     if lock:
         obj = session.scalars(select(model).where(model.id == obj_id).with_for_update()).first()
@@ -53,9 +49,6 @@ def get_or_404(session: Session, model, obj_id: int, *, lock: bool = False):
     if obj is None:
         raise NotFound(f"{model.__name__} #{obj_id} was not found.")
     return obj
-
-
-from ..clock import today  # noqa: E402,F401  (re-exported)
 
 
 def get_settings(session: Session) -> CompanySettings:
@@ -83,7 +76,7 @@ def to_decimal(value, field: str = "value") -> Decimal:
 
 
 # Long lists show the newest records only; search or filter to reach older ones.
-LIST_LIMIT = 1000
+LIST_LIMIT = 5000
 
 DOC_PREFIX = {"SO": "SO", "PO": "PO", "INV": "INV", "SR": "SR"}
 

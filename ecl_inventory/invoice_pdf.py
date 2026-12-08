@@ -90,7 +90,9 @@ def has_myanmar(text: str) -> bool:
 
 
 # ---- Words printed on the invoice ------------------------------------------------------------
-LANGUAGES = {"en": "English", "my": "Burmese"}
+# Burmese invoices are switched off until the wording has been reviewed; with this False every
+# invoice prints in English (Burmese names and addresses still print in the Myanmar font).
+BURMESE_INVOICES = False
 
 _LABELS = {
     "en": {
@@ -196,7 +198,7 @@ class _InvoiceDoc(BaseDocTemplate):
                          subject=f"Invoice {invoice.number} - {invoice.bill_to_name}", **kw)
         self.invoice = invoice
         self.settings = settings
-        self.burmese = language == "my" and _myanmar_fonts()
+        self.burmese = BURMESE_INVOICES and language == "my" and _myanmar_fonts()
         self.L = _LABELS["my" if self.burmese else "en"]
         self.logo = _logo_reader(settings)
         frame = Frame(self.leftMargin, self.bottomMargin, self.width, self.height, id="body",
@@ -368,7 +370,10 @@ def build_invoice_pdf(invoice: Invoice, settings: CompanySettings, target: str |
     story = []
 
     if copy_label:
-        story.append(Paragraph(f'<font color="#5F6B66"><b>{_esc(copy_label)}</b></font>', S["body"]))
+        # A cancelled invoice is stamped in red so a reprint can never be mistaken for a bill.
+        red = copy_label.upper().startswith("CANCELLED")
+        story.append(Paragraph(f'<font color="{"#B91C1C" if red else "#5F6B66"}" size="{12 if red else 9}">'
+                               f'<b>{_esc(copy_label)}</b></font>', S["body"]))
         story.append(Spacer(0, 2 * mm))
 
     # Bill to / Ship to ---------------------------------------------------------

@@ -6,7 +6,8 @@ from decimal import Decimal
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
 
 from ... import db
 from ...clock import today as _today
@@ -22,9 +23,9 @@ from .lines import LineSpec, LinesEditor
 from .purchasing import _products
 
 # Sort order of the 'Paid' column: what needs chasing first.
-PAID_ORDER = {"Overdue": 0, "Unpaid": 1, "Part paid": 2, "Paid": 3, "—": 4}
+PAID_ORDER = {"Overdue": 0, "Unpaid": 1, "Part paid": 2, "Paid": 3, "—": 4, "Cancelled": 5}
 PAID_COLOURS = {"Overdue": "#B91C1C", "Unpaid": "#B45309", "Part paid": "#1D4ED8", "Paid": "#15803D",
-                "—": "#8A948F"}
+                "—": "#8A948F", "Cancelled": "#8A948F"}
 
 
 def sales_filters(page: Page, bar_widgets: list) -> tuple[QComboBox, QCheckBox]:
@@ -654,6 +655,7 @@ class SalesOrdersPage(Page):
                 allocs = l.allocations or [None]
                 for a in allocs:
                     n += 1
+                    line_of[n] = l.id
                     b = a.stock_level.batch if a else None
                     cells = [l.product.sku, l.product.display_name, b.batch_no if b else "(not yet allocated)",
                              b.expiry_date if b else "", a.quantity if a else l.quantity, l.product.unit]
@@ -663,7 +665,8 @@ class SalesOrdersPage(Page):
                         cells += [(self.ctx.money(l.unit_price), l.unit_price), fmt_rate(l.discount_pct),
                                   (self.ctx.money(am.net), am.net)]
                     rows.append((n, cells))
-            return head, rows, note
+            return head, rows, note, o.status
+        line_of: dict[int, int] = {}
         data = run_service(self, load)
         if not data:
             return
@@ -694,7 +697,8 @@ class SalesOrdersPage(Page):
         side.addWidget(files, 1)
         top.addLayout(side, 2)
         lay.addLayout(top)
-        lay.addWidget(QLabel("<b>Pick list</b> (batches reserved first-expiry-first-out):"))
+        lay.addWidget(QLabel("<b>Pick list</b> (batches reserved first-expiry-first-out; an approved "
+                             "order's batches can be changed before it is marked picked):"))
         cols = [Column("SKU"), Column("Product", stretch=True), Column("Batch"), Column("Expiry"),
                 Column("Qty", True), Column("Unit")]
         if money:
@@ -708,8 +712,82 @@ class SalesOrdersPage(Page):
         close.clicked.connect(dlg.accept)
         bar = QHBoxLayout()
         bar.addWidget(export)
+        if data[3] == SOStatus.APPROVED and self.ctx.can(Perm.PICK_DISPATCH):
+            change = QPushButton("Change batches...")
+            change.setToolTip("Pick other batches for the selected product than the ones reserved")
+
+            def change_batches():
+                line_id = line_of.get(t.selected_id())
+                if line_id is None:
+                    QMessageBox.information(dlg, "Change batches", "Select a product line in the pick list first.")
+                    return
+                if BatchPickDialog(dlg, self.ctx, line_id).exec():
+                    self.ctx.data_changed()
+                    dlg.accept()
+                    self._view(oid)
+            change.clicked.connect(change_batches)
+            bar.addWidget(change)
         bar.addStretch(1)
         bar.addWidget(close)
         lay.addLayout(bar)
         dlg.exec()
         self.refresh()                    # the Files count may have changed
+
+
+class BatchPickDialog(QDialog):
+    """Choose by hand which batches an approved order line is picked from."""
+
+    def __init__(self, parent, ctx, line_id: int):
+        super().__init__(parent)
+        self.ctx, self.line_id = ctx, line_id
+        res = run_service(parent, lambda s: (lambda lc: (
+            lc[0].product.display_name, lc[0].quantity, lc[0].product.unit, lc[1]))(
+                sales.batch_choices(s, ctx.user, line_id)))
+        if not res:
+            return
+        name, self.need, unit, choices = res
+        self.setWindowTitle("Change batches")
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(f"<b>{name}</b>: pick {self.need:,} {unit} in total."))
+        self.table = QTableWidget(len(choices), 4)
+        self.table.setHorizontalHeaderLabels(["Batch", "Expiry", "Free", "Take"])
+        self.table.verticalHeader().setVisible(False)
+        self.spins: list[tuple[int, QSpinBox]] = []
+        for r, c in enumerate(choices):
+            for col, text in enumerate([c.batch_no, fmt_date(c.expiry_date), f"{c.free:,}"]):
+                item = QTableWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(r, col, item)
+            spin = QSpinBox()
+            spin.setRange(0, c.free)
+            spin.setValue(c.current)
+            spin.valueChanged.connect(self._update)
+            self.table.setCellWidget(r, 3, spin)
+            self.spins.append((c.stock_level_id, spin))
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.resizeColumnsToContents()
+        lay.addWidget(self.table)
+        self.total = QLabel()
+        lay.addWidget(self.total)
+        hint = QLabel("Batches are listed soonest expiry first. Expired and short-dated batches are not shown.")
+        hint.setObjectName("Hint")
+        lay.addWidget(hint)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._save)
+        bb.rejected.connect(self.reject)
+        self.save_btn = bb.button(QDialogButtonBox.Save)
+        lay.addWidget(bb)
+        self.resize(560, 380)
+        self._update()
+
+    def _update(self):
+        got = sum(sp.value() for _k, sp in self.spins)
+        ok = got == self.need
+        self.total.setText(f"Selected {got:,} of {self.need:,}" + ("" if ok else " (must match)"))
+        self.total.setStyleSheet("" if ok else "color:#B91C1C;")
+        self.save_btn.setEnabled(ok)
+
+    def _save(self):
+        picks = {k: sp.value() for k, sp in self.spins if sp.value()}
+        if run_service(self, lambda s: sales.change_batches(s, self.ctx.user, self.line_id, picks).id):
+            self.accept()

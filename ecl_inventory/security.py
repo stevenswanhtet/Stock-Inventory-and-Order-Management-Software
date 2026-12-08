@@ -57,6 +57,7 @@ class Perm(str, enum.Enum):
     VIEW_INVOICES = "view_invoices"
     CREATE_INVOICES = "create_invoices"
     RECORD_PAYMENTS = "record_payments"
+    CANCEL_INVOICES = "cancel_invoices"      # cancel an unpaid invoice issued by mistake
     QUICK_INVOICE = "quick_invoice"          # invoice + deduct stock in one step
     # Reports
     VIEW_STOCK_REPORTS = "view_stock_reports"

@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from ecl_inventory import db, seed
 from ecl_inventory.security import Perm
-from ecl_inventory.services import analytics, users
+from ecl_inventory.services import analytics, explore, users
 from ecl_inventory.services.common import get_settings
 
 
@@ -40,9 +40,9 @@ def test_training_data_set(engine):
         mgr = users.to_current(users.authenticate(s, "manager", seed.DEMO_PASSWORD))
         d = analytics.meeting_data(s, mgr, "last_12")
         assert set(d.departments) == {"Ri and Co", "Eucalyptus"}
-        reps = {n for n, _v in d.by_salesperson}
+        reps = {r.name for r in explore.breakdown(s, mgr, "salesperson", "last_12").rows if r.net}
         assert reps <= {n for _u, n, _r in seed.DEMO_STAFF} and len(reps) == 4
-        assert len(d.stock_by_warehouse) == 5 and d.net_sales > 0
+        assert len(explore.warehouses(s, mgr)[0]) == 5 and d.net_sales > 0
         rep = users.to_current(users.authenticate(s, "rico1", seed.DEMO_PASSWORD))
         assert analytics.meeting_data(s, rep, "last_12").scope_label == "My sales"
 

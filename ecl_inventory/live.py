@@ -20,7 +20,7 @@ APP_ROLE = "ecl_app"
 APPEND_ONLY = ("audit_log", "stock_movements")
 # Tables the app login may add to but not delete from; only the listed columns can change.
 LOCKED = {
-    "invoices": ("amount_paid",),
+    "invoices": ("amount_paid", "cancelled_at", "cancelled_by_id", "cancel_reason"),
     "invoice_lines": (),
     "payments": ("voided", "voided_at", "voided_by_id", "void_reason"),
 }

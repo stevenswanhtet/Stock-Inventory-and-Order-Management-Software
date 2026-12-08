@@ -22,6 +22,7 @@ class MovementType:
     DISPATCH = "DISPATCH"
     OPENING = "OPENING"
     SUPPLIER_RETURN = "SUPPLIER_RETURN"
+    INVOICE_CANCELLED = "INVOICE_CANCEL"     # goods of a cancelled invoice back on the shelf
 
 
 ADJUSTMENT_REASONS = [
@@ -306,6 +307,13 @@ def allocate_fefo(session: Session, product_id: int, warehouse_id: int,
 def release(session: Session, level: StockLevel, quantity: int) -> None:
     level.reserved = max(level.reserved - quantity, 0)
     session.flush()
+
+
+def put_back(session: Session, user: CurrentUser, stock_level_id: int, quantity: int,
+             reference: str, note: str = "") -> None:
+    """Return dispatched units to the batch and warehouse they came from."""
+    level = get_or_404(session, StockLevel, stock_level_id, lock=True)
+    _move(session, user, level, quantity, MovementType.INVOICE_CANCELLED, reference, note)
 
 
 def consume_reserved(session: Session, user: CurrentUser, level: StockLevel, quantity: int,

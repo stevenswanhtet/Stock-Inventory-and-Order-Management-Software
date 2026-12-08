@@ -10,15 +10,14 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary,
-    Numeric, String, Text, UniqueConstraint,
+    Numeric, String, Text, UniqueConstraint, and_,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from .clock import utcnow  # noqa: F401  (UTC, corrected by the server clock; re-exported)
+
 Money = Numeric(16, 2)
 Rate = Numeric(6, 2)
-
-
-from .clock import utcnow  # noqa: E402,F401  (UTC, corrected by the server clock)
 
 
 class Base(DeclarativeBase):
@@ -44,7 +43,9 @@ class User(Base):
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     # Sales staff see the orders and invoices of their own department.
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
-    # Sign-in is refused for a while after repeated wrong passwords.
+    # After repeated wrong passwords the account is locked until an Admin unlocks it.
+    # ``locked_until`` holds the time it was locked (None = not locked); the name is kept
+    # from an earlier version so no database change is needed.
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -478,12 +479,18 @@ class Invoice(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    # An invoice issued by mistake is cancelled, never deleted: it keeps its number and stays
+    # on record, but no longer counts in sales or money owed.
+    cancelled_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    cancel_reason: Mapped[str] = mapped_column(String(200), default="")
 
     order: Mapped[SalesOrder] = relationship(back_populates="invoice")
     customer: Mapped[Customer] = relationship()
     department: Mapped[Department | None] = relationship()
     salesperson: Mapped[User | None] = relationship(foreign_keys=[salesperson_id])
     created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id])
+    cancelled_by: Mapped[User | None] = relationship(foreign_keys=[cancelled_by_id])
     lines: Mapped[list["InvoiceLine"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.position")
     payments: Mapped[list["Payment"]] = relationship(
@@ -491,9 +498,11 @@ class Invoice(Base):
 
     @property
     def balance(self) -> Decimal:
-        return self.total - self.amount_paid
+        return Decimal(0) if self.cancelled_at else self.total - self.amount_paid
 
     def status_on(self, today: dt.date) -> str:
+        if self.cancelled_at:
+            return "CANCELLED"
         if self.balance <= 0:
             return "PAID"
         if today > self.due_date:
@@ -501,6 +510,16 @@ class Invoice(Base):
         if self.amount_paid > 0:
             return "PARTIALLY PAID"
         return "UNPAID"
+
+
+def invoice_counts():
+    """SQL condition: the invoice counts in sales and receivables (it is not cancelled)."""
+    return Invoice.cancelled_at.is_(None)
+
+
+def open_invoice():
+    """SQL condition: the invoice still has money to collect."""
+    return and_(Invoice.cancelled_at.is_(None), Invoice.total > Invoice.amount_paid)
 
 
 class InvoiceLine(Base):

@@ -155,7 +155,7 @@ class AttachmentsPanel(QWidget):
         name = self.list.currentItem().text().split("   (")[0]
         if not confirm(self, "Remove file", f"Remove {name} from this order? This cannot be undone."):
             return
-        if run_service(self, lambda s: (sales.remove_attachment(s, self.ctx.user, key), True)[1]):
+        if run_service(self, lambda s: sales.remove_attachment(s, self.ctx.user, key)):
             self.reload()
 
     def save_pending(self, order_id: int) -> None:

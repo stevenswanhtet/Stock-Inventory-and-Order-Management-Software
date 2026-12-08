@@ -8,14 +8,14 @@ Visibility rules:
 from __future__ import annotations
 
 import datetime as dt
-from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from ..models import Batch, Department, Invoice, InvoiceLine, StockLevel, User, Warehouse
+from ..models import (Batch, Department, Invoice, InvoiceLine, StockLevel, User, invoice_counts,
+                      open_invoice)
 from ..security import CurrentUser, Perm
 from .common import PermissionDenied, get_settings, today
 
@@ -94,12 +94,19 @@ def make_period(key: str, start: dt.date | None = None, end: dt.date | None = No
     return Period("custom", "Custom period", start, end, pe - dt.timedelta(days=days), pe)
 
 
+AGE_BUCKETS = ("Not due", "1-30 days", "31-60 days", "61-90 days", "90+ days")
+
+
+def age_bucket(days_late: int) -> str:
+    return ("Not due" if days_late <= 0 else "1-30 days" if days_late <= 30 else "31-60 days"
+            if days_late <= 60 else "61-90 days" if days_late <= 90 else "90+ days")
+
+
 @dataclass
 class MeetingData:
     period: Period
     scope_label: str
     show_sales: bool
-    show_all_sales: bool
     show_costs: bool
     currency: str
     departments: list[str] = field(default_factory=list)       # with sales in the trend
@@ -118,10 +125,6 @@ class MeetingData:
     mtd: list[Decimal] = field(default_factory=list)       # cumulative net per day, to period end
     mtd_prev: list[Decimal] = field(default_factory=list)  # cumulative net per day, previous month
     expiring: list["ExpiringBatch"] = field(default_factory=list)       # soonest first
-    by_salesperson: list[tuple[str, Decimal]] = field(default_factory=list)
-    top_products: list[tuple[str, Decimal]] = field(default_factory=list)
-    top_customers: list[tuple[str, Decimal]] = field(default_factory=list)
-    stock_by_warehouse: list[tuple[str, Decimal]] = field(default_factory=list)
     stock_total: Decimal = Z
     expiring_value: Decimal = Z
     expiring_batches: int = 0
@@ -154,10 +157,6 @@ class ExpiringBatch:
     value: Decimal | None   # at cost, when the user may see costs
 
 
-def _top(d: dict[str, Decimal], n: int) -> list[tuple[str, Decimal]]:
-    return sorted(((k, v) for k, v in d.items() if v), key=lambda kv: kv[1], reverse=True)[:n]
-
-
 def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_month",
                  department_id: int | None = None, salesperson_id: int | None = None,
                  start: dt.date | None = None, end: dt.date | None = None) -> MeetingData:
@@ -179,7 +178,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         scope.append("My sales" if salesperson_id == user.id and not show_all
                      else (sp.full_name if sp else "?"))
     out = MeetingData(p, " / ".join(scope) or "All departments, all salespeople", show_sales,
-                      show_all, user.can(Perm.VIEW_COSTS), settings.currency_code,
+                      user.can(Perm.VIEW_COSTS), settings.currency_code,
                       departments=[d.name for d in depts] + ["Unassigned"])
     out.colour_order = list(out.departments)
 
@@ -196,8 +195,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         rows = session.execute(scoped(
             select(InvoiceLine, Invoice)
             .join(InvoiceLine.invoice)
-            .options(joinedload(Invoice.customer), joinedload(Invoice.salesperson))
-            .where(Invoice.issue_date >= first, Invoice.issue_date <= p.end))).all()
+            .where(invoice_counts(), Invoice.issue_date >= first, Invoice.issue_date <= p.end))).all()
         out.months = [_month_start(p.end, 11 - i).strftime("%b %Y") for i in range(12)]
         month_idx = {_month_start(p.end, 11 - i): i for i in range(12)}
         monthly = {name: [Z] * 12 for name in out.departments}
@@ -205,9 +203,6 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         m_inv: list[set] = [set() for _ in range(12)]
         cur_m, prev_m = _month_start(p.end), _month_start(p.end, 1)
         daily, daily_prev = [Z] * p.end.day, [Z] * (_month_end(prev_m).day)
-        by_sp: dict[str, Decimal] = defaultdict(lambda: Z)
-        by_prod: dict[str, Decimal] = defaultdict(lambda: Z)
-        by_cust: dict[str, Decimal] = defaultdict(lambda: Z)
         invoices = set()
         cost = Z
         for line, inv in rows:
@@ -228,9 +223,6 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
                 out.net_sales += line.net_amount
                 cost += (line.unit_cost or Z) * line.quantity
                 invoices.add(inv.id)
-                by_sp[inv.salesperson.full_name if inv.salesperson else "Unassigned"] += line.net_amount
-                by_prod[line.description.split(" (")[0]] += line.net_amount
-                by_cust[inv.bill_to_name] += line.net_amount
         out.monthly = {k: v for k, v in monthly.items() if any(v)}
         out.monthly_invoices = [len(x) for x in m_inv]
         if out.show_costs:
@@ -249,19 +241,13 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
         out.invoice_count = len(invoices)
         if out.show_costs:
             out.gross_margin = out.net_sales - cost
-        if show_all and not salesperson_id:
-            out.by_salesperson = _top(by_sp, 12)
-        out.top_products = _top(by_prod, 10)
-        out.top_customers = _top(by_cust, 10)
 
         # receivables in scope
         t = today()
-        buckets = {"Not due": Z, "1-30 days": Z, "31-60 days": Z, "61-90 days": Z, "90+ days": Z}
-        for inv in session.scalars(scoped(select(Invoice).where(Invoice.total > Invoice.amount_paid))):
+        buckets = dict.fromkeys(AGE_BUCKETS, Z)
+        for inv in session.scalars(scoped(select(Invoice).where(open_invoice()))):
             late = (t - inv.due_date).days
-            key = ("Not due" if late <= 0 else "1-30 days" if late <= 30 else "31-60 days"
-                   if late <= 60 else "61-90 days" if late <= 90 else "90+ days")
-            buckets[key] += inv.balance
+            buckets[age_bucket(late)] += inv.balance
             out.outstanding += inv.balance
             if late > 0:
                 out.overdue += inv.balance
@@ -270,16 +256,12 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
 
     if user.can(Perm.VIEW_STOCK):
         warn_until = today() + dt.timedelta(days=settings.expiry_warning_days)
-        by_wh: dict[str, Decimal] = {w.label: Z for w in session.scalars(
-            select(Warehouse).where(Warehouse.active.is_(True))
-            .order_by(Warehouse.is_official.desc(), Warehouse.code))}
         for lvl in session.scalars(select(StockLevel).join(StockLevel.batch)
                                    .options(joinedload(StockLevel.batch).joinedload(Batch.product),
                                             joinedload(StockLevel.warehouse))
                                    .where(StockLevel.quantity > 0)):
             unit_cost = lvl.batch.unit_cost or lvl.batch.product.cost_price or Z
             amount = (unit_cost * lvl.quantity) if out.show_costs else Decimal(lvl.quantity)
-            by_wh[lvl.warehouse.label] = by_wh.get(lvl.warehouse.label, Z) + amount
             out.stock_total += amount
             if lvl.batch.expiry_date <= warn_until:
                 out.expiring_batches += 1
@@ -289,7 +271,6 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
                     f"{b.product.name} {b.product.strength}".strip(), b.batch_no, lvl.warehouse_id,
                     lvl.warehouse.code, lvl.quantity, (b.expiry_date - today()).days,
                     amount if out.show_costs else None))
-        out.stock_by_warehouse = list(by_wh.items())
         out.expiring.sort(key=lambda e: (e.days_left, e.product))
     return out
 

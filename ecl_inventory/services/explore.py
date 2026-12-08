@@ -17,9 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from ..models import (Batch, Customer, Department, Invoice, InvoiceLine, Product, StockLevel, User,
-                      Warehouse)
+                      Warehouse, invoice_counts, open_invoice)
 from ..security import CurrentUser, Perm
-from .analytics import Period, _month_start, make_period
+from .analytics import AGE_BUCKETS, Period, _month_start, age_bucket, make_period
 from .common import NotFound, PermissionDenied, get_settings, require, today
 
 Z = Decimal(0)
@@ -36,7 +36,6 @@ class Scope:
     department_id: int | None
     salesperson_id: int | None
     show_costs: bool
-    own_only: bool
 
 
 def scope(user: CurrentUser, period_key: str = "this_month", start: dt.date | None = None,
@@ -49,7 +48,7 @@ def scope(user: CurrentUser, period_key: str = "this_month", start: dt.date | No
     if not show_all:
         salesperson_id = user.id
     return Scope(make_period(period_key, start, end), department_id, salesperson_id,
-                 user.can(Perm.VIEW_COSTS), not show_all)
+                 user.can(Perm.VIEW_COSTS))
 
 
 # -- raw facts ---------------------------------------------------------------------------
@@ -72,7 +71,7 @@ def _facts(session: Session, sc: Scope, first: dt.date, last: dt.date) -> list[F
                 Invoice.customer_id, InvoiceLine.product_id, InvoiceLine.quantity,
                 InvoiceLine.net_amount, InvoiceLine.unit_cost)
          .join(InvoiceLine, InvoiceLine.invoice_id == Invoice.id)
-         .where(Invoice.issue_date >= first, Invoice.issue_date <= last))
+         .where(invoice_counts(), Invoice.issue_date >= first, Invoice.issue_date <= last))
     if sc.department_id:
         q = q.where(Invoice.department_id == sc.department_id)
     if sc.salesperson_id:
@@ -197,7 +196,7 @@ def breakdown(session: Session, user: CurrentUser, dim: str, period_key: str = "
             total.prev += f.net
     if dim != "product":                                   # money owed, as of today
         t = today()
-        for inv in session.scalars(_scoped_invoices(sc).where(Invoice.total > Invoice.amount_paid)):
+        for inv in session.scalars(_scoped_invoices(sc).where(open_invoice())):
             k = {"salesperson": inv.salesperson_id, "customer": inv.customer_id,
                  "department": inv.department_id}[dim]
             for r in (row(k), total):
@@ -256,14 +255,6 @@ class Detail:
     currency: str
     # previous-period net sales for each split entry: {dim: {key: amount}}
     split_prev: dict = field(default_factory=dict)
-
-
-AGE_BUCKETS = ("Not due", "1-30 days", "31-60 days", "61-90 days", "90+ days")
-
-
-def age_bucket(days_late: int) -> str:
-    return ("Not due" if days_late <= 0 else "1-30 days" if days_late <= 30 else "31-60 days"
-            if days_late <= 60 else "61-90 days" if days_late <= 90 else "90+ days")
 
 
 def _info(session: Session, dim: str, key) -> tuple[str, str]:
@@ -347,7 +338,7 @@ def detail(session: Session, user: CurrentUser, dim: str, key: int | None,
         col = {"salesperson": Invoice.salesperson_id, "customer": Invoice.customer_id,
                "department": Invoice.department_id}[dim]
         buckets = dict.fromkeys(AGE_BUCKETS, Z)
-        q = _scoped_invoices(sc).where(Invoice.total > Invoice.amount_paid)
+        q = _scoped_invoices(sc).where(open_invoice())
         q = q.where(col.is_(None)) if key is None else q.where(col == key)
         for inv in session.scalars(q):
             buckets[age_bucket((t - inv.due_date).days)] += inv.balance

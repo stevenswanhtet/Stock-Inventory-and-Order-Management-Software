@@ -21,7 +21,7 @@ a = Analysis(
         "psycopg_binary",
         "uharfbuzz",
     ],
-    excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore", "PySide6.QtQuick",
+    excludes=["tkinter", "PySide6.QtCharts", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore", "PySide6.QtQuick",
               "PySide6.QtQml", "PySide6.QtMultimedia"],
     noarchive=False,
 )

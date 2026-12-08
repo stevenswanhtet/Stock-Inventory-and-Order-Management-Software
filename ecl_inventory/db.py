@@ -103,6 +103,14 @@ def database_version(conn=None) -> int | None:
         return read(c)
 
 
+def _add_column(conn, table: str, column: str, ddl: str) -> None:
+    """Add a column unless it is already there (so an upgrade can safely run twice)."""
+    from sqlalchemy import inspect, text
+
+    if column not in {c["name"] for c in inspect(conn).get_columns(table)}:
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
+
 def _upgrade_to_2(conn) -> None:
     """Departments and salesperson tracking; cost captured on invoice lines."""
     from sqlalchemy import inspect, text
@@ -110,8 +118,7 @@ def _upgrade_to_2(conn) -> None:
     insp = inspect(conn)
 
     def add(table: str, column: str, ddl: str) -> None:
-        if column not in {c["name"] for c in insp.get_columns(table)}:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+        _add_column(conn, table, column, ddl)
     for table in ("sales_orders", "invoices"):
         add(table, "department_id", "INTEGER REFERENCES departments(id)")
         add(table, "salesperson_id", "INTEGER REFERENCES users(id)")
@@ -133,21 +140,13 @@ def _upgrade_to_2(conn) -> None:
 
 def _upgrade_to_3(conn) -> None:
     """Training (practice) database flag."""
-    from sqlalchemy import inspect, text
-
-    if "training_mode" not in {c["name"] for c in inspect(conn).get_columns("company_settings")}:
-        conn.execute(text("ALTER TABLE company_settings ADD COLUMN training_mode BOOLEAN NOT NULL DEFAULT FALSE"))
+    _add_column(conn, "company_settings", "training_mode", "BOOLEAN NOT NULL DEFAULT FALSE")
 
 
 def _upgrade_to_4(conn) -> None:
     """Whole-order / whole-invoice discounts and the Sales staff discount limit."""
-    from sqlalchemy import inspect, text
-
-    insp = inspect(conn)
-
     def add(table: str, column: str, ddl: str) -> None:
-        if column not in {c["name"] for c in insp.get_columns(table)}:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+        _add_column(conn, table, column, ddl)
     add("company_settings", "max_sales_discount_pct", "INTEGER NOT NULL DEFAULT 100")
     add("sales_orders", "extra_discount_type", "VARCHAR(10) NOT NULL DEFAULT ''")
     add("sales_orders", "extra_discount_value", "NUMERIC(16, 2) NOT NULL DEFAULT 0")
@@ -159,16 +158,14 @@ def _upgrade_to_4(conn) -> None:
 
 def _upgrade_to_5(conn) -> None:
     """Version 0.2: departments for users, sign-in lock, Burmese invoices, MMQR, stock on hold,
-    voided payments, purchase orders closed short. New tables (attachments, supplier returns)
-    are created by ``create_all``."""
-    from sqlalchemy import inspect, text
+    voided payments, cancelled invoices, purchase orders closed short. New tables (attachments,
+    supplier returns) are created by ``create_all``."""
+    from sqlalchemy import text
 
-    insp = inspect(conn)
     pg = conn.dialect.name == "postgresql"
 
     def add(table: str, column: str, ddl: str) -> None:
-        if column not in {c["name"] for c in insp.get_columns(table)}:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+        _add_column(conn, table, column, ddl)
     add("users", "department_id", "INTEGER REFERENCES departments(id)")
     add("users", "failed_logins", "INTEGER NOT NULL DEFAULT 0")
     add("users", "locked_until", "TIMESTAMP")
@@ -181,6 +178,9 @@ def _upgrade_to_5(conn) -> None:
     add("payments", "voided_at", "TIMESTAMP")
     add("payments", "voided_by_id", "INTEGER REFERENCES users(id)")
     add("payments", "void_reason", "VARCHAR(200) NOT NULL DEFAULT ''")
+    add("invoices", "cancelled_at", "TIMESTAMP")
+    add("invoices", "cancelled_by_id", "INTEGER REFERENCES users(id)")
+    add("invoices", "cancel_reason", "VARCHAR(200) NOT NULL DEFAULT ''")
     # Sales staff belong to the department they have sold for most.
     conn.execute(text(
         "UPDATE users SET department_id = (SELECT o.department_id FROM sales_orders o "

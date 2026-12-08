@@ -1,7 +1,6 @@
 """User accounts and authentication."""
 from __future__ import annotations
 
-import datetime as dt
 import re
 
 from sqlalchemy import func, select
@@ -12,8 +11,7 @@ from ..security import CurrentUser, Perm, Role, hash_password, verify_password
 from .common import ValidationError, audit, get_or_404, require
 
 MIN_PASSWORD_LENGTH = 8
-MAX_FAILED_LOGINS = 5                      # then the account is locked for LOCK_MINUTES
-LOCK_MINUTES = 15
+MAX_FAILED_LOGINS = 5                      # then the account is locked until an Admin unlocks it
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,50}$")
 
 
@@ -33,17 +31,16 @@ def authenticate(session: Session, username: str, password: str) -> CurrentUser:
     if user is None:
         raise AuthenticationError("Incorrect username or password.")
     now = utcnow()
-    if user.locked_until and user.locked_until > now:
-        mins = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
-        raise AuthenticationError(f"Too many wrong passwords. This account is locked for {mins} more "
-                                  "minute(s), or until an Admin resets the password.")
+    if is_locked(user):
+        raise AuthenticationError("Too many wrong passwords: this account is locked. Ask an Admin "
+                                  "to unlock it (Users & Roles, Unlock).")
     if not verify_password(password, user.password_hash):
         user.failed_logins = (user.failed_logins or 0) + 1
         if user.failed_logins >= MAX_FAILED_LOGINS:
-            user.locked_until = now + dt.timedelta(minutes=LOCK_MINUTES)
-            user.failed_logins = 0
+            user.locked_until = now
             audit(session, None, "locked", "user", user.id,
-                  f"{user.username}: {MAX_FAILED_LOGINS} wrong passwords, locked {LOCK_MINUTES} min")
+                  f"{user.username}: {MAX_FAILED_LOGINS} wrong passwords in a row; locked until an "
+                  "Admin unlocks it")
         # The failed attempt must be saved even though sign-in fails.
         session.commit()
         raise AuthenticationError("Incorrect username or password.")
@@ -54,6 +51,21 @@ def authenticate(session: Session, username: str, password: str) -> CurrentUser:
     user.last_login_at = now
     audit(session, to_current(user), "login", "user", user.id)
     return to_current(user)
+
+
+def is_locked(user: User) -> bool:
+    return user.locked_until is not None
+
+
+def unlock_user(session: Session, actor: CurrentUser, user_id: int) -> User:
+    require(actor, Perm.MANAGE_USERS)
+    user = get_or_404(session, User, user_id)
+    if not is_locked(user):
+        raise ValidationError(f"{user.username} is not locked.")
+    user.failed_logins = 0
+    user.locked_until = None
+    audit(session, actor, "unlock", "user", user.id, user.username)
+    return user
 
 
 def validate_password(password: str) -> None:

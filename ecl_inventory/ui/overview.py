@@ -19,7 +19,19 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPaint
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QToolTip, QVBoxLayout, QWidget)
 
-from .charts import nice_axis
+
+# Categorical slots, in fixed order (colour follows the entity, never its rank).
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+
+def nice_axis(top: float, ticks: int = 4) -> tuple[float, float]:
+    """Round axis maximum and step (1, 2, 2.5, 5 x 10^n) so tick labels are clean."""
+    if top <= 0:
+        return 1.0, 0.25
+    raw = top / ticks
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    return math.ceil(top / step - 1e-9) * step, step
 
 MONEY = QColor("#01713E")
 INK = QColor("#17201b")
@@ -356,7 +368,7 @@ class MonthBars(_Chart):
             base = r.bottom()
             last_open = self.open_last and i == n - 1
             hov = i == self.hover
-            for si, (_name, vals, colour) in enumerate(self.series):
+            for _name, vals, colour in self.series:
                 v = vals[i]
                 if v <= 0:
                     continue

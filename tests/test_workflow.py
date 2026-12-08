@@ -311,7 +311,7 @@ def test_single_official_warehouse(world):
     w = world
     with db.session_scope() as s:
         # the first warehouse created (YGN) became official automatically
-        assert catalog.official_warehouse(s).code == "YGN"
+        assert [x.code for x in s.query(Warehouse).filter_by(is_official=True)] == ["YGN"]
         assert catalog.list_warehouses(s)[0].code == "YGN"
     run(catalog.save_warehouse, w["admin"], {"code": "MDY", "name": "Mandalay", "is_official": True},
         w["mdy"])

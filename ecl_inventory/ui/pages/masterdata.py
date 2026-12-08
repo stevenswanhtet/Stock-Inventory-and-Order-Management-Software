@@ -6,7 +6,6 @@ from PySide6.QtWidgets import QCheckBox, QPushButton
 from ...models import Customer, Department, Product, Supplier, Warehouse
 from ...security import Perm
 from ...services import catalog
-from ...services.catalog import INVOICE_LANGUAGES
 from ...services.common import get_settings
 from ...services.sales import list_departments
 from ..widgets import Column, DataTable, Field, FormDialog, Page, fmt_rate, primary_button, run_service
@@ -171,9 +170,6 @@ class CustomersPage(_MasterPage):
             Field("payment_terms_days", "Payment terms (days)", hint="Blank = company default"),
             Field("credit_limit", f"Credit limit ({self.ctx.currency})", "decimal",
                   decimals=self.ctx.decimals),
-            Field("invoice_language", "Invoice language", "combo",
-                  options=[(v, k) for k, v in INVOICE_LANGUAGES.items()],
-                  hint="Language invoices for this customer print in (can be changed when printing)"),
             Field("active", "Active", "bool"),
         ]
 

@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..models import (Batch, Customer, Department, Invoice, InvoiceLine, Product, PurchaseOrder, SalesOrder,
-                      StockLevel, User, Warehouse)
+                      StockLevel, User, Warehouse, invoice_counts, open_invoice)
 from ..security import CurrentUser, Perm
 from .common import get_settings, require, today
 from .purchasing import POStatus
@@ -58,11 +58,11 @@ def dashboard(session: Session, user: CurrentUser) -> Dashboard:
         d.pos_awaiting_approval = _count_status(session, PurchaseOrder, POStatus.DRAFT)
         d.pos_to_receive = _count_status(session, PurchaseOrder, *POStatus.OPEN)
     if user.can(Perm.VIEW_INVOICES):
-        open_invs = list(session.scalars(select(Invoice).where(Invoice.total > Invoice.amount_paid)))
-        d.outstanding_total = sum((i.balance for i in open_invs), Decimal(0))
-        overdue = [i for i in open_invs if i.due_date < t]
-        d.overdue_total = sum((i.balance for i in overdue), Decimal(0))
-        d.overdue_count = len(overdue)
+        owed = func.coalesce(func.sum(Invoice.total - Invoice.amount_paid), 0)
+        d.outstanding_total = Decimal(session.scalar(select(owed).where(open_invoice())))
+        d.overdue_total, d.overdue_count = session.execute(
+            select(owed, func.count(Invoice.id)).where(open_invoice(), Invoice.due_date < t)).one()
+        d.overdue_total = Decimal(d.overdue_total)
     return d
 
 
@@ -147,7 +147,7 @@ def aged_receivables(session: Session, user: CurrentUser,
     as_of = as_of or today()
     rows: dict[int, ReceivableRow] = {}
     invoices = session.scalars(select(Invoice).options(selectinload(Invoice.customer))
-                               .where(Invoice.total > Invoice.amount_paid))
+                               .where(open_invoice()))
     for inv in invoices:
         r = rows.setdefault(inv.customer_id, ReceivableRow(inv.customer_id, inv.customer.name))
         r.invoices += 1
@@ -187,7 +187,7 @@ def sales_by(session: Session, user: CurrentUser, start: dt.date, end: dt.date,
     if not user.can(Perm.VIEW_ALL_SALES):
         salesperson_id = user.id
     q = (select(InvoiceLine, Invoice).join(InvoiceLine.invoice)
-         .where(Invoice.issue_date >= start, Invoice.issue_date <= end))
+         .where(invoice_counts(), Invoice.issue_date >= start, Invoice.issue_date <= end))
     if department_id:
         q = q.where(Invoice.department_id == department_id)
     if salesperson_id:

@@ -1,18 +1,18 @@
 """Customer orders: Draft -> Approved -> Picked -> Dispatched -> Invoiced."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import (Allocation, Customer, Department, Invoice, OrderAttachment, Product, SalesOrder,
-                      SalesOrderLine, StockLevel, User, Warehouse, utcnow)
-from ..security import Role
-from ..security import CurrentUser, Perm
+from ..models import (Allocation, Batch, Customer, Department, Invoice, OrderAttachment, Product,
+                      SalesOrder, SalesOrderLine, StockLevel, User, Warehouse, utcnow)
+from ..security import CurrentUser, Perm, Role
 from . import inventory
-from .common import (LIST_LIMIT, NotFound, ValidationError, audit, get_or_404, get_settings, next_document_number,
+from .common import (LIST_LIMIT, InsufficientStock, NotFound, ValidationError, audit, get_or_404, get_settings, next_document_number,
                      require, round_money, to_decimal, today)
 
 
@@ -93,7 +93,7 @@ def price_lines(lines: list[tuple[int, Decimal, Decimal, Decimal]], kind: str, v
     out = []
     left = extra
     last = max(range(len(base)), key=lambda i: base[i].net)
-    for i, ((_q, _p, _d, t), a) in enumerate(zip(lines, base)):
+    for a in base:
         share = round_money(extra * a.net / total_net, decimals) if total_net else Decimal(0)
         share = min(share, left, a.net)
         left -= share
@@ -338,6 +338,80 @@ def _approve(session: Session, user: CurrentUser, order: SalesOrder) -> SalesOrd
     return order
 
 
+@dataclass
+class BatchChoice:
+    stock_level_id: int
+    batch_no: str
+    expiry_date: object
+    free: int          # units this line could take: free stock plus what it holds now
+    current: int       # units of this batch reserved for the line now
+
+
+def batch_choices(session: Session, user: CurrentUser, line_id: int) -> tuple[SalesOrderLine, list[BatchChoice]]:
+    """Sellable batches of an approved order line's product in its warehouse, soonest expiry
+    first, for choosing batches by hand at picking."""
+    require(user, Perm.PICK_DISPATCH)
+    line = get_or_404(session, SalesOrderLine, line_id)
+    order = get_order(session, user, line.order_id)
+    current = {a.stock_level_id: a.quantity for a in line.allocations}
+    cutoff = inventory.sellable_cutoff(session)
+    levels = session.scalars(
+        select(StockLevel).join(StockLevel.batch)
+        .where(Batch.product_id == line.product_id, StockLevel.warehouse_id == order.warehouse_id,
+               Batch.expiry_date > cutoff)
+        .order_by(Batch.expiry_date, Batch.id))
+    out = []
+    for lvl in levels:
+        mine = current.get(lvl.id, 0)
+        free = lvl.available + mine
+        if free > 0:
+            out.append(BatchChoice(lvl.id, lvl.batch.batch_no, lvl.batch.expiry_date, free, mine))
+    return line, out
+
+
+def change_batches(session: Session, user: CurrentUser, line_id: int,
+                   picks: dict[int, int]) -> SalesOrder:
+    """Replace the batches reserved for one line of an approved order ({stock level id: units}).
+
+    Used when the warehouse picks other batches than the ones reserved automatically (first
+    expiry, first out). The units must add up to the line's quantity."""
+    require(user, Perm.PICK_DISPATCH)
+    line = get_or_404(session, SalesOrderLine, line_id)
+    order = get_or_404(session, SalesOrder, line.order_id, lock=True)
+    check_visible(user, order)
+    if order.status != SOStatus.APPROVED:
+        raise ValidationError(f"{order.number} is {order.status.lower()}: batches can only be "
+                              "changed on an approved order, before it is marked picked.")
+    picks = {k: int(v) for k, v in picks.items() if int(v)}
+    if any(v < 0 for v in picks.values()):
+        raise ValidationError("Quantities cannot be negative.")
+    if sum(picks.values()) != line.quantity:
+        raise ValidationError(f"The batches must add up to {line.quantity} (the quantity ordered); "
+                              f"they add up to {sum(picks.values())}.")
+    before = ", ".join(f"{a.stock_level.batch.batch_no} x{a.quantity}" for a in line.allocations)
+    for alloc in list(line.allocations):
+        inventory.release(session, get_or_404(session, StockLevel, alloc.stock_level_id, lock=True),
+                          alloc.quantity)
+    line.allocations.clear()
+    session.flush()
+    cutoff = inventory.sellable_cutoff(session)
+    for level_id, qty in picks.items():
+        level = get_or_404(session, StockLevel, level_id, lock=True)
+        if level.batch.product_id != line.product_id or level.warehouse_id != order.warehouse_id:
+            raise ValidationError("That batch is not this product in this warehouse.")
+        if level.batch.expiry_date <= cutoff:
+            raise ValidationError(f"Batch {level.batch.batch_no} is expired or too close to expiry to sell.")
+        if qty > level.available:
+            raise InsufficientStock(f"Batch {level.batch.batch_no} has only {level.available} units free.")
+        level.reserved += qty
+        line.allocations.append(Allocation(stock_level_id=level.id, quantity=qty))
+    session.flush()
+    after = ", ".join(f"{session.get(StockLevel, k).batch.batch_no} x{v}" for k, v in picks.items())
+    audit(session, user, "change_batches", "sales_order", order.id,
+          f"{order.number} {line.product.sku}: {before} -> {after}")
+    return order
+
+
 def mark_picked(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     require(user, Perm.PICK_DISPATCH)
     return _pick(session, user, get_or_404(session, SalesOrder, order_id, lock=True))
@@ -401,10 +475,6 @@ def get_order(session: Session, user: CurrentUser, order_id: int) -> SalesOrder:
     return order
 
 
-def decimals(session: Session) -> int:
-    return get_settings(session).currency_decimals
-
-
 # ---- Attachments (kept in the database so every PC sees them) --------------------------------
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {
@@ -424,7 +494,6 @@ def add_attachment(session: Session, user: CurrentUser, order_id: int, filename:
                    data: bytes) -> OrderAttachment:
     require(user, Perm.CREATE_SALES_ORDERS)
     order = get_order(session, user, order_id)
-    import os
     name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     ext = os.path.splitext(name)[1].lower()
     if not name or ext not in ATTACHMENT_TYPES:
@@ -447,7 +516,8 @@ def get_attachment(session: Session, user: CurrentUser, attachment_id: int) -> t
     return att.filename, att.data
 
 
-def remove_attachment(session: Session, user: CurrentUser, attachment_id: int) -> None:
+def remove_attachment(session: Session, user: CurrentUser, attachment_id: int) -> int:
+    """Delete one file from an order. Returns the order id."""
     require(user, Perm.CREATE_SALES_ORDERS)
     att = get_or_404(session, OrderAttachment, attachment_id)
     order = get_order(session, user, att.order_id)
@@ -456,6 +526,7 @@ def remove_attachment(session: Session, user: CurrentUser, attachment_id: int) -
     audit(session, user, "detach", "sales_order", order.id, f"{order.number}: {att.filename}")
     session.delete(att)
     session.flush()
+    return order.id
 
 
 def payment_label(order: SalesOrder, on) -> str:
@@ -464,4 +535,4 @@ def payment_label(order: SalesOrder, on) -> str:
     if inv is None:
         return "—"
     return {"PAID": "Paid", "PARTIALLY PAID": "Part paid", "OVERDUE": "Overdue",
-            "UNPAID": "Unpaid"}.get(inv.status_on(on), inv.status_on(on).title())
+            "UNPAID": "Unpaid", "CANCELLED": "Cancelled"}[inv.status_on(on)]

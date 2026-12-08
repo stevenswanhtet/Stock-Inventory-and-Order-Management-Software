@@ -458,7 +458,7 @@ class ExplorerTab(_ExplorerBase):
         return w
 
     def _split_panel(self, dim, items, d, full, base) -> ov.Panel:
-        cur, p = d.currency, d.period
+        cur = d.currency
         prev = d.split_prev.get(dim, {})
         shown = items[:RANK_ROWS]
         panel = ov.Panel(f"{SPLIT_TITLE[dim]} · {cur}")

@@ -10,16 +10,15 @@ Back (Alt+Left) returns to the previous view.
 from __future__ import annotations
 
 import datetime as dt
-import sys
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import db
 from ..clock import today as _today
-from ..config import APP_VERSION, get_database_url, resource_path
+from ..config import APP_VERSION, get_database_url
 from ..security import Perm
 from ..services import analytics
 from ..services.sales import list_departments, list_salespeople
@@ -27,7 +26,6 @@ from .explorer import ExplorerTab, WarehouseTab
 from .login import ChangePasswordDialog, LoginDialog, describe_url
 from .pages.dashboard import DashboardPage
 from .pdf_export import render_widget_pdf
-from .style import QSS
 from .widgets import (AppContext, account_button, date_edit, date_value, guide_button, run_service,
                       top_button, training_banner)
 
@@ -318,28 +316,14 @@ class DashboardWindow(QMainWindow):
 
 
 def run() -> int:
-    app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("EOS Dashboard")
-    app.setOrganizationName("Eucalyptus Co.Ltd")
-    app.setWindowIcon(QIcon(str(resource_path("assets", "icon.ico" if sys.platform == "win32" else "icon.png"))))
-    app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Eucalyptus.Dashboard")
-        except Exception:  # noqa: BLE001
-            pass
+    from .app import open_context, start_qt
+    app = start_qt("EOS Dashboard", "Eucalyptus.Dashboard")
     while True:
         db.init_engine()                 # writable just for sign-in (records the login)
         dlg = LoginDialog(dashboard=True)
         if not dlg.exec() or dlg.user is None:
             return 0
-        ctx = AppContext(dlg.user)
-        try:
-            ctx.reload_settings()
-        except Exception:  # noqa: BLE001
-            pass
+        ctx = open_context(dlg.user)
         db.set_read_only()
         win = DashboardWindow(ctx)
         win.show()

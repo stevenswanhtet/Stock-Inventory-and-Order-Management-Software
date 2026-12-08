@@ -36,7 +36,7 @@ def _apply(obj, data: dict[str, Any], fields: list[str]) -> list[str]:
     return changed
 
 
-def _search(query, model, text: str, columns):
+def _search(query, text: str, columns):
     if text:
         like = f"%{text.strip().lower()}%"
         query = query.where(or_(*[func.lower(c).like(like) for c in columns]))
@@ -55,7 +55,7 @@ def list_products(session: Session, user: CurrentUser, search: str = "",
     q = select(Product).order_by(Product.name, Product.strength)
     if not include_inactive:
         q = q.where(Product.active.is_(True))
-    q = _search(q, Product, search, [Product.sku, Product.name, Product.generic_name,
+    q = _search(q, search, [Product.sku, Product.name, Product.generic_name,
                                     Product.category, Product.manufacturer])
     return list(session.scalars(q))
 
@@ -108,7 +108,7 @@ def list_customers(session: Session, user: CurrentUser, search: str = "",
     q = select(Customer).order_by(Customer.name)
     if not include_inactive:
         q = q.where(Customer.active.is_(True))
-    q = _search(q, Customer, search, [Customer.code, Customer.name, Customer.contact_person,
+    q = _search(q, search, [Customer.code, Customer.name, Customer.contact_person,
                                      Customer.phone])
     return list(session.scalars(q))
 
@@ -161,7 +161,7 @@ def list_suppliers(session: Session, user: CurrentUser, search: str = "",
     q = select(Supplier).order_by(Supplier.name)
     if not include_inactive:
         q = q.where(Supplier.active.is_(True))
-    q = _search(q, Supplier, search, [Supplier.code, Supplier.name, Supplier.contact_person])
+    q = _search(q, search, [Supplier.code, Supplier.name, Supplier.contact_person])
     return list(session.scalars(q))
 
 
@@ -234,10 +234,6 @@ def save_warehouse(session: Session, user: CurrentUser, data: dict, warehouse_id
         session.flush()
         audit(session, user, "create", "warehouse", wh.id, wh.code)
     return wh
-
-
-def official_warehouse(session: Session) -> Warehouse | None:
-    return session.scalars(select(Warehouse).where(Warehouse.is_official.is_(True))).first()
 
 
 # --- Departments ------------------------------------------------------------

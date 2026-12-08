@@ -381,5 +381,3 @@ class SupplierReturnsPage(Page):
         lay.addLayout(bar)
         dlg.exec()
 
-
-__all__ = ["SupplierReturnDialog", "SupplierReturnsPage"]

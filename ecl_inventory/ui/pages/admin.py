@@ -30,12 +30,15 @@ class UsersPage(Page):
         add = primary_button("New user")
         edit = QPushButton("Edit")
         reset = QPushButton("Reset password...")
+        unlock = QPushButton("Unlock")
+        unlock.setToolTip("Unlock an account locked after 5 wrong passwords")
         add.clicked.connect(self._add)
         edit.clicked.connect(lambda: self._edit(self.table.selected_id()))
         reset.clicked.connect(self._reset)
-        self.toolbar(add, edit, reset)
+        unlock.clicked.connect(self._unlock)
+        self.toolbar(add, edit, reset, unlock)
         self.table = DataTable([Column("Username"), Column("Full name", stretch=True), Column("Email"),
-                                Column("Role"), Column("Department"), Column("Active"),
+                                Column("Role"), Column("Department"), Column("Status"),
                                 Column("Last login")])
         self.table.activated_id.connect(self._edit)
         self.layout_.addWidget(self.table)
@@ -46,7 +49,8 @@ class UsersPage(Page):
             "<b>Warehouse</b>: receives goods, adjusts/transfers stock, picks and dispatches; "
             "cannot see prices or invoices. "
             "<b>Department</b>: Sales staff see the orders and invoices of their own department "
-            "and always sell for it.")
+            "and always sell for it. "
+            "<b>Locked</b>: 5 wrong passwords in a row; select the user and click Unlock.")
         help_.setWordWrap(True)
         help_.setObjectName("Hint")
         self.layout_.addWidget(help_)
@@ -55,7 +59,7 @@ class UsersPage(Page):
         rows = run_service(self, lambda s: [
             (u.id, [u.username, u.full_name, u.email, Role(u.role).label,
                     u.department.name if u.department else "",
-                    "Yes" if u.active else "No" + (" (locked)" if u.locked_until else ""),
+                    "Locked" if users.is_locked(u) else "Active" if u.active else "Disabled",
                     u.last_login_at or ""]) for u in users.list_users(s, self.ctx.user)])
         if rows is not None:
             self.table.set_rows(rows)
@@ -113,6 +117,13 @@ class UsersPage(Page):
                                       QLineEdit.Password)
         if ok and pw:
             run_service(self, users.reset_password, self.ctx.user, uid, pw, success="Password reset.")
+            self.refresh()
+
+    def _unlock(self):
+        uid = self.table.selected_id()
+        if uid and run_service(self, lambda s: users.unlock_user(s, self.ctx.user, uid).id,
+                               success="Account unlocked."):
+            self.refresh()
 
 
 class SettingsPage(Page):
@@ -121,7 +132,7 @@ class SettingsPage(Page):
     TEXT = [("company_name", "Company name"), ("phone", "Phone"), ("email", "Email"),
             ("website", "Website"), ("registration_no", "Company registration no."),
             ("tax_id", "Taxpayer ID (TIN)"), ("currency_code", "Currency code")]
-    MULTI = [("address", "Address"), ("address_my", "Address in Burmese (Burmese invoices)"),
+    MULTI = [("address", "Address"),
              ("bank_details", "Bank details (printed on invoices)"),
              ("invoice_footer", "Invoice footer text")]
     INTS = [("payment_terms_days", "Default payment terms (days)", 0, 365),

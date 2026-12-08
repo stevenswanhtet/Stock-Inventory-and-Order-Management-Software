@@ -10,7 +10,7 @@ from ecl_inventory.models import Invoice, Payment, StockLevel, StockMovement, Us
 from ecl_inventory.security import Role
 from ecl_inventory.services import (catalog, inventory, invoicing, purchasing, reports, sales,
                                     supplier_returns as sr_service, users)
-from ecl_inventory.services.common import NotFound, ValidationError
+from ecl_inventory.services.common import InsufficientStock, NotFound, ValidationError
 from ecl_inventory.services.sales import SOLineInput
 from ecl_inventory.services.supplier_returns import ReturnLineInput, SRStatus
 
@@ -98,11 +98,11 @@ def test_supplier_return_credit_and_replacement(world):
                                      [ReturnLineInput(r.stock_level_id, 14)], "Other")
     with db.session_scope() as s:
         sr_service.settle(s, w["manager"], a, SRStatus.CREDITED, 2500)
-        assert sr_service.open_credit(s, w["sup"]) == 2500
+        assert sr_service.summary(s, w["manager"])[0].credit_unused == 2500
         later = purchasing.save_purchase_order(s, w["admin"], supplier_id=w["sup"], warehouse_id=w["ygn"],
                                                lines=[purchasing.POLineInput(w["pcm"], 5, 500)]).number
         sr_service.use_credit(s, w["manager"], a, later)
-        assert sr_service.open_credit(s, w["sup"]) == 0
+        assert sr_service.summary(s, w["manager"])[0].credit_unused == 0
     with db.session_scope() as s:
         sr_service.receive_replacement(s, w["warehouse"], b, [(w["pcm"], "B2", EXP, 2)])
     [*levels] = _level(w["pcm"], w["ygn"])
@@ -184,7 +184,23 @@ def test_account_locks_after_wrong_passwords(world):
         with db.session_scope() as s:
             users.authenticate(s, "sales", "Passw0rd1")     # right password, still locked
     with db.session_scope() as s:
-        uid = s.query(User).filter_by(username="sales").one().id
+        user = s.query(User).filter_by(username="sales").one()
+        # the lock does not wear off: only an Admin can lift it
+        user.locked_until -= dt.timedelta(days=30)
+        uid = user.id
+    with pytest.raises(users.AuthenticationError, match="locked"), db.session_scope() as s:
+        users.authenticate(s, "sales", "Passw0rd1")
+    with db.session_scope() as s:
+        with pytest.raises(Exception):
+            users.unlock_user(s, world["manager"], uid)      # Admins only
+    with db.session_scope() as s:
+        users.unlock_user(s, world["admin"], uid)
+    with db.session_scope() as s:
+        users.authenticate(s, "sales", "Passw0rd1")
+    with db.session_scope() as s:                          # a password reset also unlocks
+        user = s.get(User, uid)
+        user.locked_until, user.failed_logins = dt.datetime(2026, 1, 1), 5
+    with db.session_scope() as s:
         users.reset_password(s, world["admin"], uid, "NewPassw0rd")
     with db.session_scope() as s:
         users.authenticate(s, "sales", "NewPassw0rd")
@@ -229,7 +245,8 @@ def test_burmese_amount_in_words():
     assert amount_in_burmese(Decimal(48300)) == "ကျပ် လေးသောင်းရှစ်ထောင့်သုံးရာ တိတိ"
 
 
-def test_invoice_pdf_in_both_languages_with_mmqr(world):
+def test_invoice_pdf_with_mmqr_and_dormant_burmese(world, monkeypatch):
+    from ecl_inventory import invoice_pdf
     from ecl_inventory.invoice_pdf import invoice_pdf_bytes
     from ecl_inventory.services.common import get_settings
     w = world
@@ -246,11 +263,96 @@ def test_invoice_pdf_in_both_languages_with_mmqr(world):
         st.address_my = "ရန်ကုန်မြို့"
         inv = s.get(Invoice, inv_id)
         en = invoice_pdf_bytes(inv, st)
+        off = invoice_pdf_bytes(inv, st, language="my")      # Burmese is switched off in 0.2
+        monkeypatch.setattr(invoice_pdf, "BURMESE_INVOICES", True)
         my = invoice_pdf_bytes(inv, st, language="my")
     assert en.startswith(b"%PDF") and my.startswith(b"%PDF")
+    assert b"Padauk" not in off
     assert b"Padauk" in my                                  # Myanmar font embedded
     assert len(my) > len(en)
     with db.session_scope() as s:                          # a broken picture never blocks invoicing
         st = get_settings(s)
         st.mmqr_png = st.logo_png = b"not an image"
         assert invoice_pdf_bytes(s.get(Invoice, inv_id), st).startswith(b"%PDF")
+
+
+def test_cancel_invoice_returns_stock_and_drops_out_of_figures(world):
+    w = world
+    inv_id = _invoice(w)
+    t = dt.date.today()
+    with db.session_scope() as s:
+        before = inventory.available_to_sell(s, w["pcm"], w["ygn"])
+        assert reports.sales_by(s, w["manager"], t, t)[0].quantity == 2
+        with pytest.raises(Exception):                       # Sales staff cannot cancel
+            invoicing.cancel_invoice(s, w["sales"], inv_id, "typo")
+    with db.session_scope() as s:
+        invoicing.record_payment(s, w["sales"], inv_id, amount=500)
+    with pytest.raises(ValidationError, match="Void the payments"), db.session_scope() as s:
+        invoicing.cancel_invoice(s, w["manager"], inv_id, "wrong customer")
+    with db.session_scope() as s:
+        pid = s.query(Payment).filter_by(invoice_id=inv_id).one().id
+        invoicing.void_payment(s, w["manager"], pid, "entered twice")
+    with pytest.raises(ValidationError, match="reason"), db.session_scope() as s:
+        invoicing.cancel_invoice(s, w["manager"], inv_id, " ")
+    with db.session_scope() as s:
+        invoicing.cancel_invoice(s, w["manager"], inv_id, "wrong customer")
+    with db.session_scope() as s:
+        inv = s.get(Invoice, inv_id)
+        assert inv.status_on(t) == "CANCELLED" and inv.balance == 0 and inv.order.status == "CANCELLED"
+        assert sales.payment_label(inv.order, t) == "Cancelled"
+        assert inventory.available_to_sell(s, w["pcm"], w["ygn"]) == before + 2
+        moves = s.query(StockMovement).filter_by(movement_type=inventory.MovementType.INVOICE_CANCELLED).all()
+        assert [m.quantity for m in moves] == [2]
+        assert reports.sales_by(s, w["manager"], t, t) == []
+        assert reports.aged_receivables(s, w["manager"]) == []
+        assert reports.dashboard(s, w["manager"]).outstanding_total == 0
+        assert [i.id for i in invoicing.list_invoices(s, w["manager"], "CANCELLED")] == [inv_id]
+        assert invoicing.list_invoices(s, w["manager"], "UNPAID") == []
+        with pytest.raises(ValidationError):
+            invoicing.record_payment(s, w["sales"], inv_id, amount=1)
+        with pytest.raises(ValidationError, match="already"):
+            invoicing.cancel_invoice(s, w["manager"], inv_id, "again")
+
+
+def test_invoice_status_filter_matches_status(world):
+    w = world
+    ids = [_invoice(w, dept="euc") for _ in range(3)]
+    with db.session_scope() as s:
+        invoicing.record_payment(s, w["sales"], ids[1], amount=500)
+        invoicing.record_payment(s, w["sales"], ids[2], amount=2000)
+        s.get(Invoice, ids[0]).due_date = dt.date.today() - dt.timedelta(days=1)
+    with db.session_scope() as s:
+        t = dt.date.today()
+        for st in invoicing.INVOICE_STATUSES:
+            got = {i.id for i in invoicing.list_invoices(s, w["manager"], st)}
+            assert got == {i for i in ids if s.get(Invoice, i).status_on(t) == st}, st
+
+
+def test_change_batches_at_picking(world):
+    w = world
+    early = stock(w["pcm"], w["ygn"], "EARLY", 100, 5)
+    late = stock(w["pcm"], w["ygn"], "LATE", 300, 20)
+    with db.session_scope() as s:
+        o = sales.save_order(s, w["sales"], customer_id=w["cust"], warehouse_id=w["ygn"],
+                             lines=[SOLineInput(w["pcm"], 8)], department_id=w["euc"])
+        sales.approve_order(s, w["manager"], o.id)
+        line_id, oid = o.lines[0].id, o.id
+    with db.session_scope() as s:
+        _line, choices = sales.batch_choices(s, w["warehouse"], line_id)
+        assert [(c.batch_no, c.free, c.current) for c in choices] == [("EARLY", 5, 5), ("LATE", 20, 3)]
+        with pytest.raises(ValidationError, match="add up"):
+            sales.change_batches(s, w["warehouse"], line_id, {late: 5})
+    with db.session_scope() as s:
+        sales.change_batches(s, w["warehouse"], line_id, {late: 8})
+    with db.session_scope() as s:
+        assert (s.get(StockLevel, early).reserved, s.get(StockLevel, late).reserved) == (0, 8)
+    with pytest.raises(InsufficientStock), db.session_scope() as s:
+        sales.change_batches(s, w["warehouse"], line_id, {early: 8})       # only 5 in that batch
+    with db.session_scope() as s:
+        sales.mark_picked(s, w["warehouse"], oid)
+    with pytest.raises(ValidationError, match="approved"), db.session_scope() as s:
+        sales.change_batches(s, w["warehouse"], line_id, {early: 5, late: 3})
+    with db.session_scope() as s:
+        sales.dispatch(s, w["warehouse"], oid)
+        inv = invoicing.create_invoice(s, w["sales"], oid)
+        assert [(l.batch_no, l.quantity) for l in inv.lines] == [("LATE", 8)]

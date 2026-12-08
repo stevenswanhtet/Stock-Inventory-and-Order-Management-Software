@@ -671,9 +671,16 @@ steps([
     "unavailable for an hour.",
     "Take a backup with pgAdmin (5.2). Do not skip this.",
     "Install the new version on the administrator PC.",
-    "If a database upgrade is needed, open the Command Prompt in the install folder (3.4) and run "
-    "the line below.",
+    "Open the new version and sign in. If a database upgrade is needed, the app shows "
+    "<b>Database upgrade needed</b>. Click <b>Upgrade now (administrator)…</b>.",
+    "Paste the <b>doadmin</b> connection string (from your password manager, or DigitalOcean → "
+    "your database → Overview → Connection details → Public network, Connection string, database "
+    "ecl_inventory, user doadmin). Tick <b>I have taken a backup</b> and click <b>Upgrade</b>. "
+    "It takes a few seconds; the string is not saved.",
+    "Click OK on <b>Database upgraded</b> and sign in as usual.",
 ])
+note("The same can be done from the Command Prompt in the install folder (3.4), for example if "
+     "the window gives an error you want to send to the developer:")
 box('<font face="Courier" size="8.5">EucalyptusInventoryAdmin.exe upgrade-db --owner-url '
     '"&lt;doadmin connection string&gt;"</font>')
 steps([

@@ -9,7 +9,8 @@ commit listed below and use *Browse files* / *Download ZIP*, or run
 
 ## 0.2
 
-Needs the database upgrade (`upgrade-db` with the owner connection); update every PC
+Needs the database upgrade: the administrator signs in and clicks **Upgrade now
+(administrator)…**, then pastes the owner connection (or runs `upgrade-db`). Update every PC
 together, 0.1 cannot use an upgraded database.
 
 * **Customer orders**: Note box and file attachments (PDF, pictures, Word, Excel, up to

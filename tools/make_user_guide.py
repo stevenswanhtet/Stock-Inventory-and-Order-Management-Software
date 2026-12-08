@@ -609,13 +609,16 @@ table([["Sample login", "Password", "Role"],
 
 h1("5.4 Installing a new version")
 steps(["The administrator installs the new version on their own computer first.",
-       "If the release notes say so, the administrator runs the database upgrade "
-       "(<i>EucalyptusInventoryAdmin.exe upgrade-db</i>).",
+       "If the release notes say so, the database needs a one-time upgrade. When the administrator "
+       "signs in, the app shows <b>Database upgrade needed</b>: click <b>Upgrade now "
+       "(administrator)…</b>, paste the database <b>owner</b> connection string, tick the backup "
+       "box and click <b>Upgrade</b>.",
        "Then install the new version on every other computer. A computer still on the old version "
        "shows a message asking to be updated."])
-box("<b>Version 0.2</b> needs the database upgrade. Run it with the database <b>owner</b> "
-    "connection (<i>doadmin</i> from DigitalOcean, not the ecl_app one), then update every PC on "
-    "the same day: version 0.1 cannot work with the upgraded database.")
+box("<b>Version 0.2</b> needs the database upgrade. Use the database <b>owner</b> connection "
+    "(<i>doadmin</i> from DigitalOcean, not the ecl_app one). It is used once and not saved. Then "
+    "update every PC on the same day: version 0.1 cannot work with the upgraded database. Staff "
+    "who see the upgrade message click <b>Cancel</b> and tell the administrator.")
 
 # ---------------------------------------------------------------------------------- Part 6
 part("Part 6 · Problems and questions")
@@ -647,8 +650,10 @@ table([
      "<b>Ctrl+M</b>."],
     ["Where is the Dashboard in the main app?", "Charts are only in the separate <b>EOS Dashboard</b> "
      "app (Managers and Admins), see Part 4."],
-    ["\"The database needs upgrading\"", "Ask the administrator to run the database upgrade "
-     "(5.4)."],
+    ["\"Database upgrade needed\"", "Staff: click Cancel and tell the administrator. "
+     "Administrator: click <b>Upgrade now</b> (5.4)."],
+    ["EOS Dashboard says the demo database is from an older version", "Open the main Inventory "
+     "app and sign in once; it upgrades this PC's demo database. Then open the Dashboard again."],
 ], [48, 122])
 p("For anything else, contact your system administrator.")
 

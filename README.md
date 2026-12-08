@@ -102,7 +102,7 @@ If a PC holding the connection is lost, reset the `ecl_app` password (provider c
 
 For a shared trial database, create a second database (for example `ecl_trial`) on the same server and run `setup-live --demo` against it; staff switch between the two with **Database connection settings…**.
 
-After installing a new version, run `EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"` once.
+After installing a new version, the administrator signs in and clicks **Upgrade now (administrator)…** when the app says *Database upgrade needed*, then pastes the owner connection (used once, not saved). The command line does the same: `EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"`.
 
 To run your own server instead, `deploy/docker-compose.yml` starts PostgreSQL 16 with nightly backups; then run `setup-live` against it. Deployment can also set the connection with the `ECL_DATABASE_URL` environment variable.
 

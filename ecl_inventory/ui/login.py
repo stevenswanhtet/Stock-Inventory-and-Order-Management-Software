@@ -2,12 +2,23 @@
 from __future__ import annotations
 
 import datetime as dt
-from urllib.parse import quote_plus, urlsplit, unquote
+from urllib.parse import quote_plus, unquote, urlsplit
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+)
 from sqlalchemy import inspect, text
 
 from .. import clock, db
@@ -204,6 +215,67 @@ class FirstRunDialog(QDialog):
         self.accept()
 
 
+class UpgradeDialog(QDialog):
+    """Upgrades the shared database after a new version is installed (instead of the
+    ``upgrade-db`` command). Needs the owner (e.g. DigitalOcean doadmin) connection, which is
+    used once and not saved."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Upgrade the shared database")
+        self.setMinimumWidth(520)
+        form = QFormLayout(self)
+        intro = QLabel(
+            "Paste the <b>owner connection string</b> from your database provider. On DigitalOcean: "
+            "your database → <b>Overview → Connection details</b> → choose <b>Public network</b>, "
+            "<b>Connection string</b>, database <b>ecl_inventory</b>, user <b>doadmin</b>. It starts "
+            "with <i>postgresql://doadmin:</i>. It is used once and not saved.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        self.owner = QLineEdit()
+        self.owner.setEchoMode(QLineEdit.Password)
+        self.owner.setPlaceholderText("postgresql://doadmin:...@...:25060/ecl_inventory?sslmode=require")
+        form.addRow("Owner connection", self.owner)
+        from PySide6.QtWidgets import QCheckBox
+        self.backup = QCheckBox("I have taken a backup of the database today")
+        form.addRow(self.backup)
+        warn = QLabel("Do this at a quiet time. Afterwards, update the app on every other PC the "
+                      "same day: older versions will no longer open.")
+        warn.setWordWrap(True)
+        warn.setObjectName("Hint")
+        form.addRow(warn)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Upgrade")
+        bb.accepted.connect(self._go)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+
+    def _go(self):
+        if not self.owner.text().strip():
+            QMessageBox.warning(self, "Missing connection", "Paste the owner connection string.")
+            return
+        if not self.backup.isChecked():
+            QMessageBox.warning(self, "Backup first", "Take a backup first (Deployment Guide 5.2), "
+                                "then tick the box.")
+            return
+        from ..live import upgrade_live
+        app_url = db._url
+        try:
+            before, after = upgrade_live(self.owner.text())
+        except SystemExit as exc:            # a malformed connection string
+            QMessageBox.warning(self, "Cannot upgrade", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, "Upgrade failed", exc)
+            return
+        finally:
+            db.init_engine(app_url)          # back to this PC's normal connection
+        QMessageBox.information(self, "Database upgraded",
+                                f"The database was upgraded from version {before} to {after}. "
+                                "You can sign in now.")
+        self.accept()
+
+
 class ChangePasswordDialog(QDialog):
     def __init__(self, user: CurrentUser, forced: bool = False, parent=None):
         super().__init__(parent)
@@ -321,11 +393,27 @@ class LoginDialog(QDialog):
             db.check_schema()
             return True
         except db.SchemaMismatch as exc:
-            if (not self.dashboard and db.is_local_sqlite()
-                    and (db.database_version() or 0) < db.SCHEMA_VERSION):
+            older = (db.database_version() or 0) < db.SCHEMA_VERSION
+            if older and db.is_local_sqlite():
+                if self.dashboard:
+                    QMessageBox.information(
+                        self, "Database version",
+                        "This PC's demo database is from an older version. Open the main "
+                        "Inventory app and sign in once; it upgrades the database. Then open "
+                        "the EOS Dashboard again.")
+                    return False
                 # The local demo database belongs to this PC: upgrade it in place.
                 db.upgrade_schema()
                 return True
+            if older and not self.dashboard:
+                box = QMessageBox(QMessageBox.Warning, "Database upgrade needed",
+                                  "The shared database was made by an older version of the app "
+                                  "and needs a one-time upgrade.\n\nOnly an administrator can do "
+                                  "this. Staff: please ask your administrator.", parent=self)
+                upgrade = box.addButton("Upgrade now (administrator)...", QMessageBox.AcceptRole)
+                box.addButton(QMessageBox.Cancel)
+                box.exec()
+                return box.clickedButton() is upgrade and bool(UpgradeDialog(self).exec())
             QMessageBox.warning(self, "Database version", str(exc))
             return False
 

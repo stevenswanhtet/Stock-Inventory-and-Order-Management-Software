@@ -88,7 +88,7 @@ Click **Test connection**, then **Save**. Never give staff the owner (`doadmin` 
 
 ## Upgrading to a new version of the app
 
-Some new versions change the database structure. After installing the new version on the administrator's PC, run once:
+Some new versions change the database structure. After installing the new version on the administrator's PC, sign in: the app shows *Database upgrade needed*. Click **Upgrade now (administrator)…**, paste the owner connection, tick the backup box and click **Upgrade** (the connection is used once and not saved). Or run once from the command line:
 
 ```
 EucalyptusInventoryAdmin.exe upgrade-db --owner-url "<owner connection>"

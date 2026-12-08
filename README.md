@@ -2,7 +2,7 @@
 
 A desktop application (Windows, with a Mac build) for a pharmaceutical distributor. Every user works on one shared, live PostgreSQL database. Each user has a role, and the role decides which screens and actions they can use.
 
-* **Batch and expiry tracking.** Stock is held per product, batch and warehouse. Orders take the batch that expires first (first-expiry-first-out). Expired stock is never sold.
+* **Batch and expiry tracking.** Stock is held per product, batch and warehouse. Orders take the batch that expires first (first-expiry-first-out); warehouse staff can choose other batches when picking. Expired stock is never sold.
 * **Several warehouses**, with transfers between them. Set up for North Dagon Main (the **official**, registered warehouse), North Dagon Minor 1 and 2, Pathein and Mandalay. The official warehouse is listed first and is the default for new orders and purchase orders. There is always exactly one, and it cannot be made inactive.
 * **Departments:** every order and invoice belongs to a department (**Ri and Co** or **Eucalyptus**) for reporting. Invoices are always issued by **EOS Distribution**; the department is not printed.
 * **Sales by salesperson:** every sale is credited to a salesperson. Sales staff see only their own figures; Managers and Admins see everyone's.
@@ -10,7 +10,7 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 * **Customer orders:** Draft → Approved (stock reserved) → Picked → Dispatched → Invoiced.
 * **New invoice form:** fill in customer, products and quantities, and the invoice is issued in one step. Stock is deducted first-expiry-first-out; if there is not enough stock, nothing is saved.
 * **Invoice PDFs** with your logo, batch and expiry on every line, commercial tax, the amount in words, bank details and signature blocks.
-* **Payment tracking:** Unpaid, Partly Paid, Paid or Overdue, plus an aged-receivables report.
+* **Payment tracking:** Unpaid, Partly Paid, Paid or Overdue, plus an aged-receivables report. Managers can void a payment or cancel an invoice entered by mistake; both stay on record.
 * **EOS Dashboard app** (Managers and Admins): a separate, read-only app with all the charts; the main app has none. It uses the same live database and logins, and nothing in it can change records.
   * **Overview:** sales trend by department, sales by salesperson, top products and customers, money owed by age, stock by warehouse, and action items.
   * **Drill-down tabs** for **Salespeople, Products, Customers, Departments and Warehouses.** Each lists every entry with sales, change against the previous period, share, margin and money owed. Pick one to see its monthly trend, top products, customers or salespeople, money owed and every invoice. A product also shows stock by batch and expiry.
@@ -29,7 +29,9 @@ A desktop application (Windows, with a Mac build) for a pharmaceutical distribut
 
 A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 
-**User guide:** [`docs/User-Guide.pdf`](docs/User-Guide.pdf) has step-by-step instructions for every screen and a first-time setup checklist (company details, warehouses, users, suppliers, products, customers, opening stock). It is also built into both apps: click **Help** (or press F1). To rebuild it after changing the app, run `tools/capture_guide_screens.py` and then `tools/make_user_guide.py`.
+**User guide:** [`docs/User-Guide.pdf`](docs/User-Guide.pdf) has step-by-step instructions for every screen, a first-time setup checklist, a status reference and troubleshooting. It is also built into both apps: click **Help** (or press F1). To rebuild it after changing the app, run `tools/capture_guide_screens.py` and then `tools/make_user_guide.py`.
+
+**Deployment guide:** [`docs/Deployment-Guide.pdf`](docs/Deployment-Guide.pdf) is for the administrator: DigitalOcean setup with a connection pool, security, backups and restore tests, resilience, updates and checklists. Rebuild with `tools/make_deployment_guide.py`.
 
 ## Roles
 
@@ -49,6 +51,7 @@ A sample invoice is in [`docs/sample-invoice.pdf`](docs/sample-invoice.pdf).
 | Customer orders: approve | ✔ | ✔ | | |
 | Pick & dispatch | ✔ | ✔ | | ✔ |
 | Invoices & payments | ✔ | ✔ | ✔ | |
+| Void payments, cancel invoices | ✔ | ✔ | | |
 | New invoice form (deducts stock) | ✔ | ✔ | ✔ | |
 | Sales figures | all | all | own only | |
 | EOS Dashboard app | ✔ | ✔ | | |
@@ -88,11 +91,14 @@ Every sample login uses the password **test1234**:
 
 ## Going live (shared database)
 
-Step-by-step instructions for a managed cloud database (DigitalOcean or AWS, Singapore region) are in **[docs/LIVE_DATABASE_SETUP.md](docs/LIVE_DATABASE_SETUP.md)**. In short:
+The full walk-through for non-technical administrators is **[docs/Deployment-Guide.pdf](docs/Deployment-Guide.pdf)**; the short technical version is **[docs/LIVE_DATABASE_SETUP.md](docs/LIVE_DATABASE_SETUP.md)**. In short:
 
-1. Create a managed PostgreSQL database named `ecl_inventory` and allow only the offices' IP addresses.
-2. On the administrator's PC run `EucalyptusInventoryAdmin.exe setup-live --owner-url "<owner connection>"`. This creates the tables, the first Admin, the departments and warehouses, and a restricted `ecl_app` login for staff PCs.
-3. On each PC, click **Database connection settings…** on the sign-in screen and enter the server, database `ecl_inventory`, user `ecl_app`, its password and SSL mode `require`.
+1. Create a managed PostgreSQL database named `ecl_inventory` (DigitalOcean, Singapore) and, in the provider's console, a user `ecl_app`.
+2. On the administrator's PC run `EucalyptusInventoryAdmin.exe setup-live --owner-url "<owner connection>" --app-password "<ecl_app password>"`. This creates the tables, the first Admin, the departments and warehouses, and restricts what `ecl_app` may do.
+3. Create a connection pool (transaction mode, user `ecl_app`) so many PCs can share the plan's few connections.
+4. On each PC, click **Database connection settings…** on the sign-in screen and enter the pool's host, port and name, user `ecl_app`, its password and SSL mode `require`.
+
+If a PC holding the connection is lost, reset the `ecl_app` password (provider console, or `new-app-password`) and enter the new one on every PC.
 
 For a shared trial database, create a second database (for example `ecl_trial`) on the same server and run `setup-live --demo` against it; staff switch between the two with **Database connection settings…**.
 
@@ -110,7 +116,7 @@ To run your own server instead, `deploy/docker-compose.yml` starts PostgreSQL 16
 
 The same program runs on macOS. Mac and Windows users share the same live database and see the same data at the same time. The Mac build is for Apple Silicon Macs (M1 or newer, macOS 12 or later).
 
-The build is not yet signed with an Apple Developer ID, so the first time you open it macOS says it "cannot verify the developer". Right-click (or Control-click) the app, choose **Open**, then **Open** again; after that it opens normally. To remove this step for staff, the company can join the Apple Developer Program (US$99 a year) and the build can then be signed and notarised.
+The build is not yet signed with an Apple Developer ID, so the first time you open it macOS says it cannot verify the app. On macOS 15 and later click **Done**, then **System Settings → Privacy & Security → Open Anyway**; on older versions right-click (or Control-click) the app and choose **Open**. After that it opens normally. To remove this step for staff, the company can join the Apple Developer Program (US$99 a year) and the build can then be signed and notarised.
 
 ## Day-to-day workflow
 
@@ -155,10 +161,10 @@ The current build is **0.2**; see [CHANGELOG.md](CHANGELOG.md) for what changed 
 
 ## Security notes
 
-* Passwords are hashed with scrypt. New users and password resets require a new password at first sign-in. There must always be at least one active Admin.
-* Each PC connects straight to PostgreSQL using the shared `ecl_app` login. Role permissions are enforced by the app. Database-level protections (the restricted `ecl_app` login, append-only audit tables, a firewall limited to office IPs) reduce the risk. However, a technically skilled employee who extracts the `ecl_app` password could bypass the app's role checks. If staff will connect from outside the office, or you need stronger separation, the next step is a small API server between the app and the database. The business logic is already separate (`services/`), so this can be added without rewriting the screens.
+* Passwords are hashed with scrypt. New users and password resets require a new password at first sign-in. After 5 wrong passwords an account stays locked until an Admin unlocks it. There must always be at least one active Admin.
+* Each PC connects straight to PostgreSQL (or its connection pool) using the shared `ecl_app` login. Role permissions are enforced by the app. Database-level protections (the restricted `ecl_app` login, append-only audit tables, locked invoice and payment columns, and optionally a firewall limited to office IPs) reduce the risk. However, a technically skilled employee who extracts the `ecl_app` password could bypass the app's role checks. If staff will connect from outside the office, or you need stronger separation, the next step is a small API server between the app and the database. The business logic is already separate (`services/`), so this can be added without rewriting the screens.
 * Use `sslmode=require` (or `verify-full`) whenever the database is reached over the internet.
 
 ## Not yet included (next steps)
 
-Burmese screens (invoices already print in Burmese), emailing invoices, customer returns and credit notes, customer licence checks, and controlled-drug handling. The data model leaves room for each.
+Burmese invoices (the code is in place but switched off until the layout is right) and Burmese screens, emailing invoices, customer returns and credit notes, customer licence checks, and controlled-drug handling. The data model leaves room for each.

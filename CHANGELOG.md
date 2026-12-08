@@ -15,20 +15,32 @@ together, 0.1 cannot use an upgraded database.
 * **Customer orders**: Note box and file attachments (PDF, pictures, Word, Excel, up to
   10 MB each, kept in the database). Orders list shows Paid / Part paid / Unpaid / Overdue
   and the number of files.
-* **Invoices**: print in English or Burmese (default per customer; Burmese headings,
-  terms and amount in words, Padauk font); Burmese company address; company MMQR code
-  printed with the amount due; voided payments shown greyed with who and why; title
-  block labels no longer overlap.
+* **Picking**: warehouse staff can change which batches an approved order takes
+  (*Change batches...* on the pick list); first-expiry-first stays the default.
+* **Invoices**: company MMQR code printed with the amount due; voided payments shown
+  greyed with who and why; title block labels no longer overlap.
+* **Cancel invoice** (Managers and Admins): for an invoice entered by mistake with no
+  payments. The goods go back into their batches, the order and invoice show CANCELLED,
+  and it no longer counts in sales, money owed, reports or the dashboard. The PDF prints
+  CANCELLED in red.
 * **Sort box** on orders, invoices, purchase orders, stock, master data and every
-  dashboard list; long lists show the newest 1,000 with a note.
+  dashboard list; long lists show the newest 5,000 with a note.
 * **Supplier returns**: hold damaged stock on receipt or later, return it to the
   supplier, record refund, credit or replacement; summary by supplier.
 * **Purchasing**: Damaged / on hold column when receiving; Close short.
 * **Users**: Sales staff belong to one department and see that department's orders and
-  invoices; account locks for 15 minutes after 5 wrong passwords.
+  invoices. After 5 wrong passwords an account stays locked until an Admin clicks
+  *Unlock*; the Users list shows Locked / Active / Disabled.
 * **EOS Dashboard**: Salespeople, Products, Customers, Departments and Warehouses tabs
   now share the Overview's look (key figures, monthly bars, ranked lists with change).
-* Review fixes across services, the restricted database login and the user guide.
+* **Live database**: works through a connection pool in transaction mode (DigitalOcean's
+  PgBouncer), so many PCs can share a small plan; `new-app-password` command; setup accepts
+  an `ecl_app` login created in the provider's console.
+* **Burmese invoices** are switched off for now (the code stays, to be finished later).
+* Code cleanup: unused code removed, invoice status filters and dashboard totals worked
+  out by the database, review fixes across services and screens.
+* **Guides**: full User Guide, and a Deployment Guide for the administrator
+  (`docs/Deployment-Guide.pdf`).
 
 ## 0.1 — commit `210ca58`
 

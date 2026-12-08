@@ -94,6 +94,10 @@ shot(w, "warehouses")
 dialog("warehouse_form", lambda: P["Warehouses"].open_editor(None))
 go("Departments")
 shot(w, "departments")
+with db.session_scope() as s:                    # show one locked account in the list
+    from ecl_inventory.models import User
+    locked = s.query(User).filter_by(username="euc2").one()
+    locked.failed_logins, locked.locked_until = 5, locked.created_at
 go("Users & Roles")
 shot(w, "users")
 dialog("user_form", P["Users & Roles"]._add)
@@ -144,6 +148,10 @@ with db.session_scope() as s:                    # a file on the approved order,
     from ecl_inventory.services import sales as sales_svc
     sales_svc.add_attachment(s, admin, approved, "Customer PO 4471.pdf", b"%PDF-1.4 sample" * 900)
 dialog("picklist", lambda: P["Customer Orders"]._view(approved))
+from ecl_inventory.ui.pages.sales import BatchPickDialog  # noqa: E402
+with db.session_scope() as s:
+    approved_line = max(s.get(SalesOrder, approved).lines, key=lambda line: len(line.allocations)).id
+dialog("batchpick", lambda: BatchPickDialog(P["Customer Orders"], ctx, approved_line).exec())
 P["Customer Orders"].table.select_id(first_invoiced)
 dialog("order_invoice", P["Customer Orders"]._invoice)
 P["Customer Orders"].table.select_id(dispatched)
@@ -174,6 +182,19 @@ P["Invoices"].table.selectRow(0)
 dialog("payment", lambda: P["Invoices"]._pay(P["Invoices"].table.selected_id()))
 from ecl_inventory.ui.pages.invoices import InvoiceView  # noqa: E402
 dialog("invoice_view", lambda: InvoiceView(P["Invoices"], ctx, P["Invoices"].table.selected_id()).exec())
+with db.session_scope() as s:                    # a cancelled invoice, for the manual
+    from ecl_inventory.models import Invoice
+    from ecl_inventory.services import invoicing
+    unpaid = s.scalar(select(Invoice.id).where(Invoice.amount_paid == 0).order_by(Invoice.id.desc()))
+    invoicing.cancel_invoice(s, admin, unpaid, "Entered for the wrong customer")
+dialog("invoice_cancelled", lambda: InvoiceView(P["Invoices"], ctx, unpaid).exec())
+with db.session_scope() as s:                    # an invoice with payments on it
+    part_paid = s.scalar(select(Invoice.id)
+                         .where(Invoice.amount_paid > 0, Invoice.amount_paid < Invoice.total)
+                         .order_by(Invoice.id.desc()))
+P["Invoices"].refresh()
+P["Invoices"].table.select_id(part_paid)
+dialog("payments_list", lambda: P["Invoices"]._payments(part_paid))
 go("Reports")
 P["Reports"].tabs.setCurrentIndex(3)
 shot(w, "reports")

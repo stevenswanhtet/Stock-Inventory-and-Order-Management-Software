@@ -15,6 +15,7 @@ import secrets
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 APP_ROLE = "ecl_app"
 APPEND_ONLY = ("audit_log", "stock_movements")
@@ -51,17 +52,28 @@ def app_url(owner_url: str, password: str, user: str = APP_ROLE) -> str:
     return urlunsplit((p.scheme, netloc, p.path, p.query, ""))
 
 
-def grant_app_role(conn, password: str | None = None) -> None:
-    """Create/refresh the restricted app login. Safe to run repeatedly."""
+def grant_app_role(conn, password: str | None = None) -> bool:
+    """Create/refresh the restricted app login. Safe to run repeatedly.
+
+    Returns False if the login already existed and the owner may not change its password, as
+    happens when the provider's console created it (PostgreSQL 16+ only lets the role's creator
+    do that). Its password is then the one the provider set."""
     exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": APP_ROLE}).scalar()
     if not exists:
         if not password:
-            return
+            return True
         conn.execute(text(f"CREATE ROLE {APP_ROLE} LOGIN"))
+    password_set = True
     if password:
         # Passwords can't be bound parameters in DDL; quote_literal escapes safely.
         lit = conn.execute(text("SELECT quote_literal(:p)"), {"p": password}).scalar()
-        conn.execute(text(f"ALTER ROLE {APP_ROLE} PASSWORD {lit}"))
+        try:
+            with conn.begin_nested():
+                conn.execute(text(f"ALTER ROLE {APP_ROLE} PASSWORD {lit}"))
+        except DBAPIError as exc:
+            if not exists or getattr(exc.orig, "sqlstate", None) != "42501":   # insufficient privilege
+                raise
+            password_set = False
     dbname = conn.execute(text("SELECT current_database()")).scalar()
     conn.execute(text(f'GRANT CONNECT ON DATABASE "{dbname}" TO {APP_ROLE}'))
     conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}"))
@@ -77,6 +89,7 @@ def grant_app_role(conn, password: str | None = None) -> None:
             conn.execute(text(f"GRANT UPDATE ({', '.join(columns)}) ON {table} TO {APP_ROLE}"))
     conn.execute(text(f"REVOKE CREATE ON SCHEMA public FROM {APP_ROLE}"))
     install_user_watch(conn)
+    return password_set
 
 
 def install_user_watch(conn) -> None:
@@ -129,7 +142,9 @@ def setup_live(owner_url: str, admin_user: str, admin_password: str, app_passwor
     progress("Creating the restricted login for staff PCs...")
     app_password = app_password or secrets.token_urlsafe(18)
     with engine.begin() as conn:
-        grant_app_role(conn, app_password)
+        if not grant_app_role(conn, app_password):
+            progress(f"Note: {APP_ROLE} already exists and this login may not change its password. "
+                     f"Staff PCs must use the password your provider shows for {APP_ROLE}.")
     return app_url(owner_url, app_password), app_password
 
 
@@ -144,7 +159,9 @@ def new_app_password(owner_url: str, app_password: str | None = None) -> tuple[s
         raise SystemExit("new-app-password is for a PostgreSQL server.")
     app_password = app_password or secrets.token_urlsafe(18)
     with engine.begin() as conn:
-        grant_app_role(conn, app_password)
+        if not grant_app_role(conn, app_password):
+            raise SystemExit(f"This login may not change the password of {APP_ROLE}. Reset it in your "
+                             f"provider's console instead (DigitalOcean: Users & Databases, Reset password).")
     return app_url(owner_url, app_password), app_password
 
 

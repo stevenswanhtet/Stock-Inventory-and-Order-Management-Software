@@ -68,6 +68,7 @@ QPushButton#Primary:hover {{ background: #015E33; }}
 QPushButton#Primary:disabled {{ background: #A9CDB9; border-color: #A9CDB9; color: white; }}
 QPushButton#Danger {{ color: #B91C1C; }}
 QPushButton#Danger:hover {{ background: #FDECEC; border-color: #F3B4B4; }}
+QPushButton#Danger:disabled {{ color: #A9B3AE; background: transparent; border-color: #E6ECE9; }}
 
 /* Inputs */
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QPlainTextEdit, QTextEdit {{

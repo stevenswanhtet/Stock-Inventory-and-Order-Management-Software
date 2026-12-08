@@ -5,186 +5,18 @@
 """
 from __future__ import annotations
 
-import datetime as dt
-import io
 import sys
 from pathlib import Path
 
-from PIL import Image as PILImage
-from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import mm
-from reportlab.platypus import (CondPageBreak, Image, KeepTogether, ListFlowable, ListItem, PageBreak,
-                                Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
-from reportlab.platypus.tableofcontents import TableOfContents
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guide_pdf import (IMAGES, ROOT, box, build, cover, h1, h2, img, note, p, part, steps,  # noqa: E402
+                       table, tip)
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from ecl_inventory.config import APP_VERSION  # noqa: E402
-
-IMG = Path(sys.argv[1] if len(sys.argv) > 1 else "build/guide")
+IMAGES[0] = Path(sys.argv[1] if len(sys.argv) > 1 else "build/guide")
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT / "docs" / "User-Guide.pdf")
 
-GREEN = colors.HexColor("#01713E")
-DARK = colors.HexColor("#0B3D24")
-GREY = colors.HexColor("#5F6B66")
-TIP_BG = colors.HexColor("#EAF5EE")
-WARN_BG = colors.HexColor("#FFF4D6")
-W = A4[0] - 40 * mm                     # text width
-
-base = ParagraphStyle("base", fontName="Helvetica", fontSize=10, leading=14.5, spaceAfter=5)
-S = {
-    "title": ParagraphStyle("title", base, fontName="Helvetica-Bold", fontSize=28, leading=34,
-                            textColor=DARK, alignment=TA_CENTER),
-    "sub": ParagraphStyle("sub", base, fontSize=13, leading=18, textColor=GREY, alignment=TA_CENTER),
-    "part": ParagraphStyle("part", base, fontName="Helvetica-Bold", fontSize=20, leading=26,
-                           textColor=GREEN, spaceBefore=4, spaceAfter=10),
-    "h1": ParagraphStyle("h1", base, fontName="Helvetica-Bold", fontSize=15, leading=20,
-                         textColor=DARK, spaceBefore=12, spaceAfter=6),
-    "h2": ParagraphStyle("h2", base, fontName="Helvetica-Bold", fontSize=11.5, leading=16,
-                         textColor=GREEN, spaceBefore=8, spaceAfter=3),
-    "p": base,
-    "small": ParagraphStyle("small", base, fontSize=8.5, leading=12, textColor=GREY),
-    "cell": ParagraphStyle("cell", base, fontSize=9, leading=12, spaceAfter=0),
-    "cellb": ParagraphStyle("cellb", base, fontName="Helvetica-Bold", fontSize=9, leading=12,
-                            spaceAfter=0, textColor=colors.white),
-    "toc1": ParagraphStyle("toc1", base, fontName="Helvetica-Bold", fontSize=10.5, leading=13,
-                           leftIndent=0, spaceBefore=3, spaceAfter=0, textColor=DARK),
-    "toc2": ParagraphStyle("toc2", base, fontSize=9.5, leading=11.5, leftIndent=14, spaceAfter=0),
-}
-
-
-class Doc(SimpleDocTemplate):
-    def afterFlowable(self, f):  # noqa: N802 - feeds the table of contents
-        if isinstance(f, Paragraph) and getattr(f, "toc_level", None) is not None:
-            key = f"h{id(f)}"
-            self.canv.bookmarkPage(key)
-            self.canv.addOutlineEntry(f.getPlainText(), key, level=f.toc_level)
-            self.notify("TOCEntry", (f.toc_level, f.getPlainText(), self.page, key))
-
-
-story: list = []
-
-
-def part(text):
-    story.append(PageBreak())
-    para = Paragraph(text, S["part"])
-    para.toc_level = 0
-    story.append(para)
-
-
-def h1(text):
-    story.append(CondPageBreak(60 * mm))
-    para = Paragraph(text, S["h1"])
-    para.toc_level = 1
-    story.append(para)
-
-
-def h2(text):
-    story.append(CondPageBreak(30 * mm))
-    story.append(Paragraph(text, S["h2"]))
-
-
-def p(text):
-    story.append(Paragraph(text, S["p"]))
-
-
-def steps(items, bullet=False):
-    story.append(ListFlowable(
-        [ListItem(Paragraph(t, S["p"]), leftIndent=16) for t in items],
-        bulletType="bullet" if bullet else "1", start=None if bullet else 1,
-        bulletFontName="Helvetica-Bold", bulletColor=GREEN, leftIndent=16,
-        bulletFontSize=10 if not bullet else 8))
-
-
-def box(text, warn=False):
-    t = Table([[Paragraph(text, S["cell"])]], colWidths=[W])
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), WARN_BG if warn else TIP_BG),
-        ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#E0A800") if warn else GREEN),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-    story.append(Spacer(1, 3))
-    story.append(t)
-    story.append(Spacer(1, 6))
-
-
-def tip(text):
-    box(f"<b>Tip:</b> {text}")
-
-
-def note(text):
-    box(f"<b>Important:</b> {text}", warn=True)
-
-
-def img(name, width_mm=170, caption=None):
-    path = IMG / f"{name}.png"
-    if not path.exists():
-        p(f"<i>[screenshot {name} missing]</i>")
-        return
-    im = PILImage.open(path).convert("RGB")
-    buf = io.BytesIO()
-    im.save(buf, "JPEG", quality=82, optimize=True)
-    buf.seek(0)
-    w = min(width_mm * mm, W)
-    h = w * im.height / im.width
-    if h > 150 * mm:
-        h = 150 * mm
-        w = h * im.width / im.height
-    pic = Image(buf, width=w, height=h)
-    pic.hAlign = "CENTER"
-    frame = Table([[pic]], colWidths=[w + 2])
-    frame.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#C9D3CE")),
-                               ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                               ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-    parts = [Spacer(1, 4), frame]
-    if caption:
-        parts.append(Paragraph(caption, ParagraphStyle("cap", S["small"], alignment=TA_CENTER)))
-    parts.append(Spacer(1, 8))
-    story.append(KeepTogether(parts))
-
-
-def table(rows, widths, header=True):
-    data = [[Paragraph(str(c), S["cellb"] if header and i == 0 else S["cell"]) for c in r]
-            for i, r in enumerate(rows)]
-    t = Table(data, colWidths=[w * mm for w in widths], repeatRows=1 if header else 0)
-    style = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D3CE")),
-             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
-    if header:
-        style.append(("BACKGROUND", (0, 0), (-1, 0), GREEN))
-    for i in range(1 + header, len(rows), 2):
-        style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F4F7F5")))
-    t.setStyle(TableStyle(style))
-    story.append(Spacer(1, 3))
-    story.append(t)
-    story.append(Spacer(1, 8))
-
-
-# ============================================================================== content
-story += [Spacer(1, 45 * mm)]
-logo = ROOT / "ecl_inventory" / "assets" / "logo.png"
-if logo.exists():
-    li = Image(str(logo), width=30 * mm, height=30 * mm * 540 / 305)
-    li.hAlign = "CENTER"
-    story += [li, Spacer(1, 10 * mm)]
-story += [Paragraph("Inventory &amp; Orders", S["title"]), Spacer(1, 4),
-          Paragraph("and EOS Dashboard", S["sub"]), Spacer(1, 10 * mm),
-          Paragraph("<b>User Guide</b>", ParagraphStyle("ug", S["sub"], fontSize=18, textColor=DARK)),
-          Spacer(1, 4),
-          Paragraph("Step-by-step instructions for every screen, and first-time setup", S["sub"]),
-          Spacer(1, 40 * mm),
-          Paragraph(f"For EOS Distribution · departments Ri and Co and Eucalyptus<br/>"
-                    f"App version {APP_VERSION} · {dt.date.today():%B %Y}", S["sub"])]
-
-story.append(PageBreak())
-story.append(Paragraph("Contents", S["part"]))
-toc = TableOfContents()
-toc.levelStyles = [S["toc1"], S["toc2"]]
-toc.dotsMinLevel = 1
-story.append(toc)
+cover("User Guide", "Step-by-step instructions for every screen, and first-time setup",
+      "For EOS Distribution · departments Ri and Co and Eucalyptus")
 
 # ---------------------------------------------------------------------------------- Part 1
 part("Part 1 · Getting started")
@@ -198,7 +30,8 @@ table([
     ["Stock", "Every product is tracked by batch number and expiry date, in five warehouses "
               "(North Dagon Main, North Dagon Minor 1 and 2, Pathein, Mandalay)."],
     ["Selling", "Customer orders (approve, pick, dispatch, invoice) or a quick New invoice form. "
-                "Stock is always taken from the batch that expires first."],
+                "Stock is taken from the batch that expires first; warehouse staff can choose other "
+                "batches when picking."],
     ["Invoices", "Professional PDF invoices issued by EOS Distribution, with discounts and "
                  "payment tracking."],
     ["Departments", "Every sale belongs to Ri and Co or Eucalyptus, for reporting."],
@@ -220,6 +53,9 @@ table([
     ["Approve orders and purchase orders", "Yes", "Yes", "", ""],
     ["Pick, dispatch, receive goods, adjust and move stock", "Yes", "Yes", "", "Yes"],
     ["Record payments", "Yes", "Yes", "Yes", ""],
+    ["Void payments, cancel invoices", "Yes", "Yes", "", ""],
+    ["Change which batches are picked", "Yes", "Yes", "", "Yes"],
+    ["Unlock accounts, reset passwords", "Yes", "", "", ""],
     ["Sales figures", "All", "All", "Own only", ""],
     ["Costs, margins and stock value", "Yes", "Yes", "", ""],
     ["EOS Dashboard app", "Yes", "Yes", "", ""],
@@ -234,14 +70,19 @@ steps(["Run <b>EucalyptusInventory-Setup.exe</b> and click <b>Next</b> until it 
        "If Windows shows \"Windows protected your PC\", click <b>More info</b> → <b>Run anyway</b>."])
 h2("Mac")
 steps(["Unzip <b>EucalyptusInventory-mac.zip</b> and drag both apps into <b>Applications</b>.",
-       "The first time only: right-click (or Control-click) the app, choose <b>Open</b>, then "
-       "<b>Open</b> again. After that it opens normally."])
+       "The first time only, macOS warns that it cannot check the app. Click <b>Done</b> (or "
+       "<b>Cancel</b>), open <b>System Settings → Privacy &amp; Security</b>, scroll down and click "
+       "<b>Open Anyway</b> next to the app's name, then confirm with your Mac password. On older "
+       "macOS versions, right-click (or Control-click) the app and choose <b>Open</b> instead.",
+       "Do the same for <b>EOS Dashboard</b>. After that both open normally."])
 
 h1("1.4 Connect to the live database")
 p("Do this once on each computer. Your administrator gives you the server details.")
 steps(["Open the app. On the sign-in screen click <b>Database connection settings…</b>.",
        "Choose <b>Shared PostgreSQL server (recommended)</b> and fill in <b>Server host</b>, <b>Port</b>, "
-       "<b>Database</b> (<i>ecl_inventory</i>), <b>DB user</b> (<i>ecl_app</i>) and <b>DB password</b>.",
+       "<b>Database</b>, <b>DB user</b> (<i>ecl_app</i>) and <b>DB password</b>, exactly as the "
+       "administrator gives them. With the DigitalOcean connection pool the port is <i>25061</i> and "
+       "the database is the pool's name (for example <i>ecl_pool</i>).",
        "Set <b>SSL mode</b> to <b>require</b>.",
        "Click <b>Test connection</b>. When it says the connection works, click <b>Save</b>."])
 img("connection", 110)
@@ -271,7 +112,7 @@ steps(["The <b>menu on the left</b> lists the screens your role can use, grouped
        "Every list has a <b>search box</b>. Use the <b>Sort</b> box (for example <i>Newest first</i>, "
        "<i>Customer A-Z</i>, <i>Largest balance</i>) or click a column heading to sort; click the "
        "heading again to reverse. Each list remembers your choice.",
-       "Long lists (orders, invoices, purchase orders) show the newest 1,000. A note under the list "
+       "Long lists (orders, invoices, purchase orders) show the newest 5,000. A note under the list "
        "says so; use search or the filters to find older ones.",
        "Double-click a row to open it.",
        "Lists refresh by themselves every minute. Press <b>F5</b> (or click <b>Refresh</b>) "
@@ -333,8 +174,6 @@ steps(["Click <b>Company Settings</b> in the menu.",
        "discounts together) a salesperson can put on one order or invoice. Managers and Admins "
        "have no limit. 100 means no limit.",
        "Click <b>Upload logo…</b> and choose the EOS Distribution logo file.",
-       "<b>Address in Burmese</b>: the address printed on invoices printed in Burmese. The company "
-       "name always prints in English. Leave it empty to print the English address.",
        "<b>MMQR payment code</b> (scroll down): click <b>Upload…</b> and choose the company's MMQR "
        "picture (PNG or JPG, as given by the bank). It is printed on every invoice that still has "
        "money to pay, with <i>Scan to pay (MMQR)</i>, the invoice number to quote and the amount due.",
@@ -371,8 +210,12 @@ steps(["Click <b>Users &amp; Roles</b>, then <b>New user</b>.",
 img("user_form", 105)
 tip("Give every person their own login. Sales are credited to the person who is signed in, so "
     "shared logins make the sales figures wrong.")
-note("After 5 wrong passwords in a row an account is locked for 15 minutes. An Admin can unlock "
-     "it at once with <b>Reset password</b>. The list shows <i>(locked)</i> next to a locked user.")
+note("After 5 wrong passwords in a row an account is <b>locked</b>. It stays locked until an Admin "
+     "unlocks it: select the person and click <b>Unlock</b> (or <b>Reset password…</b> if they "
+     "have forgotten it). The <b>Status</b> column shows <i>Locked</i>, <i>Active</i> or "
+     "<i>Disabled</i>. A lock is a warning sign: if the person says it was not them, someone may "
+     "be guessing passwords. Tell the administrator.")
+img("users", 170, "Users &amp; Roles: euc2 is locked; select the row and click Unlock.")
 
 h1("2.6 Suppliers")
 steps(["Click <b>Suppliers</b>, then <b>New supplier</b>.",
@@ -401,8 +244,6 @@ steps(["Click <b>Customers</b>, then <b>New customer</b>.",
        "<b>Billing address</b> is printed on invoices. Fill <b>Delivery address</b> only if goods "
        "go somewhere else.",
        "<b>Payment terms (days)</b>: how long they have to pay. <b>Credit limit</b> is optional.",
-       "<b>Invoice language</b>: English or Burmese. Their invoices print in this language unless "
-       "you choose otherwise when printing.",
        "Click <b>Save</b>."])
 img("customer_form", 160)
 
@@ -483,6 +324,20 @@ steps(["Select the order and click <b>View / pick list</b>. It shows exactly whi
        "When the goods are packed, click <b>Mark picked</b>.",
        "When they leave the warehouse, click <b>Dispatch</b>. Stock is now deducted."])
 img("picklist", 165)
+h2("Taking a different batch")
+p("The system reserves the batches that expire first. If the shelf tells a different story (a "
+  "box is damaged, a batch is in the back of the store, or the customer wants one batch only), "
+  "change the batches before marking the order picked:")
+steps(["Open the approved order with <b>View / pick list</b>, select the product line and click "
+       "<b>Change batches…</b>.",
+       "The window lists every batch of that product in the warehouse with its expiry date and how "
+       "many are free. Type how many to take from each.",
+       "The numbers must add up to the quantity ordered; <b>Save</b> becomes available when they do.",
+       "Click <b>Save</b>. The old reservation is released and the new batches are reserved. The pick "
+       "list updates."])
+img("batchpick", 120)
+note("Batches closer to expiry than the <b>Minimum shelf life to sell</b> (Company Settings), expired "
+     "batches and units on hold are never offered.")
 tip("The order window also shows the <b>Note</b> and the <b>Attachments</b>. Double-click a file "
     "(or select it and click <b>Open</b>) to open it. Files can be added at any stage, for example "
     "the signed delivery note after dispatch. Only the person who added a file, or a manager, can "
@@ -550,9 +405,6 @@ steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid
        "<b>My sales only</b> (ticked for Sales staff) shows your own invoices. Untick it to see all.",
        "To look at an invoice on screen, select it and click <b>View</b>.",
        "To print an invoice again, select it and click <b>Open PDF</b> or <b>Save PDF…</b>.",
-       "<b>Print in</b>: the invoice prints in the customer's language (set on the customer). "
-       "Choose <i>English</i> or <i>Burmese</i> to print this copy in the other language. Burmese "
-       "invoices have Burmese headings, terms and amount in words; product names stay as entered.",
        "When money arrives, select the invoice and click <b>Record payment…</b>.",
        "Enter the <b>Amount received</b> (part payments are fine), <b>Payment date</b>, <b>Method</b> "
        "and <b>Reference</b> (bank transaction ID or receipt number). Click <b>Save</b>.",
@@ -561,7 +413,25 @@ steps(["Click <b>Invoices</b>. Use the status box to show Unpaid, Partially paid
        "payment…</b> (Managers), and type why. It stays in the list, greyed and marked VOIDED with "
        "who voided it and why, but no longer counts as paid."])
 img("payment", 95)
-img("invoice_view", 160, "An invoice on screen, with the Print in choice next to Open PDF.")
+img("payments_list", 150, "Payments on an invoice. A voided payment stays listed but greyed out.")
+img("invoice_view", 160, "An invoice on screen, with its lines, discounts, total and balance due.")
+h2("Cancelling an invoice entered by mistake (Managers)")
+p("Invoices are never deleted, so the books stay complete. An invoice issued by mistake (wrong "
+  "customer, wrong products, a duplicate) is <b>cancelled</b> instead.")
+steps(["If any money was recorded on it, first void those payments (see above). An invoice with "
+       "payments cannot be cancelled.",
+       "Select the invoice and click <b>Cancel invoice…</b> (on the Invoices list or in the invoice "
+       "view).",
+       "Type the reason, for example <i>Entered for the wrong customer</i>, and click <b>OK</b>.",
+       "The goods go back into the same batches they came from. The invoice and its order show "
+       "<b>CANCELLED</b>, with who cancelled it, when and why.",
+       "Enter the correct invoice as a new one."])
+img("invoice_cancelled", 160, "A cancelled invoice: kept on record, no longer counted.")
+tip("A cancelled invoice no longer counts in sales, money owed, the reports or the EOS Dashboard. "
+    "Its PDF still opens, with <b>CANCELLED</b> printed in red at the top, so you can keep it with "
+    "your paperwork. Choose <i>Cancelled</i> in the status box to list them.")
+note("Cancelling cannot be undone. If the customer did receive the goods, do not cancel the "
+     "invoice: talk to the administrator first.")
 
 h1("3.7 Stock")
 steps(["Click <b>Stock</b> to see every batch in every warehouse. Filter by warehouse or expiry.",
@@ -703,8 +573,12 @@ h1("5.1 Staff joining, leaving and forgotten passwords")
 steps(["<b>Forgotten password:</b> in <b>Users &amp; Roles</b>, select the person, click "
        "<b>Reset password…</b> and give them the temporary password. They choose a new one at sign-in.",
        "<b>Change of job:</b> select the person, click <b>Edit</b> and change the <b>Role</b>.",
-       "<b>Someone leaves:</b> click <b>Edit</b> and untick <b>Account enabled</b>. Their past sales "
-       "stay in the reports. Do not reuse their login for someone else."])
+       "<b>Locked account:</b> after 5 wrong passwords the account is locked until you select it and "
+       "click <b>Unlock</b>. Ask the person whether it was them before unlocking.",
+       "<b>Someone leaves:</b> click <b>Edit</b> and untick <b>Account enabled</b> on their last day. "
+       "Their past sales stay in the reports. Do not reuse their login for someone else. If they "
+       "had a work laptop with the app, see the Deployment Guide about changing the database "
+       "password."])
 note("There must always be at least one active Admin. The system will not let you disable the last one.")
 
 h1("5.2 Audit log")
@@ -740,7 +614,7 @@ steps(["The administrator installs the new version on their own computer first."
        "Then install the new version on every other computer. A computer still on the old version "
        "shows a message asking to be updated."])
 box("<b>Version 0.2</b> needs the database upgrade. Run it with the database <b>owner</b> "
-    "connection (the one from Neon / the provider, not the ecl_app one), then update every PC on "
+    "connection (<i>doadmin</i> from DigitalOcean, not the ecl_app one), then update every PC on "
     "the same day: version 0.1 cannot work with the upgraded database.")
 
 # ---------------------------------------------------------------------------------- Part 6
@@ -757,8 +631,11 @@ table([
      "expiry. Check <b>Stock</b> and the <b>Available</b> column, or use another warehouse."],
     ["Invoice shows wrong company details", "Correct them in <b>Company Settings</b>. Reprinted "
      "invoices use the new details."],
-    ["An invoice was entered by mistake", "Invoices cannot be deleted, so the record stays "
-     "complete. Tell a Manager; record any refund or credit outside the system for now."],
+    ["An invoice was entered by mistake", "A Manager cancels it (3.6): void any payments first, "
+     "then <b>Cancel invoice…</b>. The stock goes back and it stops counting."],
+    ["\"Your account is locked\"", "5 wrong passwords were typed. Ask an Admin to unlock it "
+     "(5.1). It does not unlock by itself."],
+    ["\"Showing the newest 5,000\"", "Use the search box or the filters to find older records."],
     ["The dashboard looks out of date", "Press <b>F5</b> in the EOS Dashboard. Figures include "
      "invoices only, not draft orders."],
     ["A dashboard chart shows only one or two names", "The chart covers the chosen <b>Period</b> "
@@ -775,27 +652,107 @@ table([
 ], [48, 122])
 p("For anything else, contact your system administrator.")
 
+# ---------------------------------------------------------------------------------- Part 7
+part("Part 7 · Reference")
 
-def decorate(canv, doc):
-    if doc.page == 1:
-        canv.saveState()
-        canv.setFillColor(GREEN)
-        canv.rect(0, A4[1] - 8 * mm, A4[0], 8 * mm, stroke=0, fill=1)
-        canv.restoreState()
-        return
-    canv.saveState()
-    canv.setStrokeColor(colors.HexColor("#C9D3CE"))
-    canv.line(20 * mm, 14 * mm, A4[0] - 20 * mm, 14 * mm)
-    canv.setFont("Helvetica", 8)
-    canv.setFillColor(GREY)
-    canv.drawString(20 * mm, 9.5 * mm, "Inventory & Orders · User Guide")
-    canv.drawRightString(A4[0] - 20 * mm, 9.5 * mm, f"Page {doc.page}")
-    canv.setFillColor(GREEN)
-    canv.rect(0, A4[1] - 4 * mm, A4[0], 4 * mm, stroke=0, fill=1)
-    canv.restoreState()
+h1("7.1 Daily routine by role")
+table([
+    ["Role", "Start of day", "During the day", "End of day"],
+    ["Sales", "Check <b>Invoices</b> → <i>Overdue</i> for your customers.",
+     "Create orders or quick invoices; record payments the same day they arrive.",
+     "Log out on shared computers."],
+    ["Warehouse", "Open <b>Customer Orders</b> and pick the <i>Approved</i> ones.",
+     "Receive deliveries with batch and expiry; put doubtful goods on hold.",
+     "Dispatch everything that left; check amber and red rows in <b>Stock</b>."],
+    ["Manager", "Approve waiting orders and POs; check the EOS Dashboard <b>To do</b>.",
+     "Follow up overdue money; void payments or cancel invoices entered by mistake.",
+     "Glance at the Audit Log for anything unusual."],
+    ["Admin", "Unlock accounts if asked.",
+     "Add or disable users; keep Company Settings correct.",
+     "Follow the checklists in the Deployment Guide."],
+], [22, 50, 52, 46])
+
+h1("7.2 Status reference")
+h2("Customer orders")
+table([
+    ["Status", "Meaning", "Next step"],
+    ["Draft", "Saved, nothing reserved yet. Can be edited.", "Manager approves, or cancel."],
+    ["Approved", "Stock reserved, batches chosen.", "Warehouse picks (may change batches)."],
+    ["Picked", "Goods packed, waiting to leave.", "Dispatch."],
+    ["Dispatched", "Goods have left; stock deducted.", "Create invoice."],
+    ["Invoiced", "Invoice issued. The <b>Paid</b> column follows the invoice.", "Record payments."],
+    ["Cancelled", "Stopped before dispatch, or its invoice was cancelled. Stock returned.", "None."],
+], [26, 90, 54])
+h2("Invoices")
+table([
+    ["Status", "Meaning"],
+    ["Unpaid", "Nothing paid yet, not yet due."],
+    ["Partially paid", "Some money received, balance still due."],
+    ["Overdue", "Balance still due after the due date (invoice date + payment terms)."],
+    ["Paid", "Fully paid."],
+    ["Cancelled", "Entered by mistake and cancelled by a Manager. Kept on record, counts nowhere."],
+], [30, 140])
+h2("Purchase orders")
+table([
+    ["Status", "Meaning"],
+    ["Draft", "Being prepared; can be edited."],
+    ["Approved", "Agreed; can be sent to the supplier and received against."],
+    ["Partially received", "Some goods arrived; the rest is still expected."],
+    ["Received", "Everything arrived."],
+    ["Closed short", "Partly received; the rest will not come."],
+    ["Cancelled", "Not going ahead."],
+], [30, 140])
+h2("Supplier returns")
+table([
+    ["Status", "Meaning"],
+    ["Awaiting refund", "Goods sent back; waiting for the supplier to settle."],
+    ["Refunded", "Money received back."],
+    ["Credit from supplier", "Credit to use on a later order (then <b>Credit used</b>)."],
+    ["Replaced", "New goods received into stock."],
+], [40, 130])
+h2("Stock rows and user accounts")
+table([
+    ["You see", "It means"],
+    ["Red stock row", "The batch has expired. It is never sold. Write it off with <b>Adjust…</b>."],
+    ["Amber stock row", "The batch expires within the <b>Expiry warning</b> days (Company Settings)."],
+    ["On hold", "Units kept apart (damaged, doubtful). Never sold or moved until released or returned."],
+    ["Reserved", "Units promised to approved orders, not yet dispatched."],
+    ["Available", "On hand minus reserved minus on hold. This is what can be sold."],
+    ["User: Locked", "5 wrong passwords. Only an Admin can unlock."],
+    ["User: Disabled", "The person has left or is not allowed in. History is kept."],
+], [36, 134])
+
+h1("7.3 Keyboard shortcuts")
+table([
+    ["Key", "Does"],
+    ["F1", "Open this guide."],
+    ["F5", "Refresh the screen (main app and EOS Dashboard)."],
+    ["Ctrl+M", "Hide or show the menu on the left."],
+    ["Alt+Left", "EOS Dashboard: go back."],
+    ["Esc", "Close a window without saving; leave presentation mode."],
+    ["Double-click", "Open the selected row."],
+], [36, 134])
+
+h1("7.4 Words used in this guide")
+table([
+    ["Word", "Meaning"],
+    ["Batch / lot", "One production run of a product, printed on the box with its expiry date."],
+    ["FEFO", "First Expiry, First Out: the batch that expires first is sold first. The system does "
+             "this automatically."],
+    ["FOC", "Free of charge: a bonus line with 100% discount. Stock is still deducted."],
+    ["Reserve", "Set stock aside for an approved order so nobody else sells it."],
+    ["Dispatch", "The goods leave the warehouse. Stock goes down at this moment."],
+    ["Void", "Mark a payment as a mistake. It stays visible but no longer counts."],
+    ["Cancel (invoice)", "Mark an invoice as a mistake. Stock comes back; it stays visible but no "
+                         "longer counts."],
+    ["Close short", "Accept that the rest of a purchase order will not arrive."],
+    ["Department", "Ri and Co or Eucalyptus. Used for reports; invoices always show EOS Distribution."],
+    ["Official warehouse", "The default warehouse for new orders (North Dagon Main)."],
+    ["Audit log", "The permanent record of who changed what and when."],
+    ["Live database", "The shared database on the internet that everyone works in."],
+    ["Trial database", "A separate copy with sample data, for practice. Amber strip on every screen."],
+    ["MMQR", "Myanmar's shared payment QR code, printed on unpaid invoices."],
+], [36, 134])
 
 
-doc = Doc(str(OUT), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
-          bottomMargin=20 * mm, title="Inventory & Orders - User Guide", author="EOS Distribution")
-doc.multiBuild(story, onFirstPage=decorate, onLaterPages=decorate)
-print(f"Wrote {OUT}")
+build(OUT, "Inventory & Orders - User Guide", "Inventory & Orders · User Guide")

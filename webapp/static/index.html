@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EOS"><meta name="theme-color" content="#01713E">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-180.png">
+<title>EOS Dashboard</title><style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,system-ui,Roboto,Helvetica,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:#F5F7F6;color:#1D2321;padding:env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom))}
+.wrap{max-width:560px;margin:0 auto;padding:10px 16px}
+.top{display:flex;justify-content:space-between;align-items:center;margin:6px 0 12px}
+.top h1{font-size:21px;color:#0B3D24}.pill{font-size:11px;background:#fff;border:1px solid #DFE6E2;border-radius:20px;padding:5px 10px}
+.seg{display:flex;background:#E3E9E6;border-radius:9px;padding:2px;margin-bottom:12px}
+.seg button{flex:1;border:0;background:none;font-size:12px;padding:7px 0;border-radius:7px;color:#3A4440}
+.seg .on{background:#fff;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:12px}
+.k,.card{background:#fff;border:1px solid #E1E7E4;border-radius:12px;padding:10px 12px}
+.k .l,.card h3{font-size:11px;color:#5F6B66;font-weight:600}
+.k .v{font-size:21px;font-weight:700;margin:3px 0;font-variant-numeric:tabular-nums}
+.k .d{font-size:11px;color:#5F6B66}.up{color:#01713E;font-weight:600}.dn{color:#B4540A;font-weight:600}.warn{color:#B4540A}
+.card{margin-bottom:10px}.card h3{margin-bottom:8px}
+.bars{display:flex;align-items:flex-end;gap:4px;height:96px}.bars div{flex:1;background:#CFE3D8;border-radius:4px 4px 0 0;min-height:2px}
+.bars div:last-child{background:#01713E}.months{display:flex;gap:4px;font-size:9px;color:#8A948F;margin-top:4px}.months span{flex:1;text-align:center}
+.li{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:9px 0;border-bottom:1px solid #EEF2F0;position:relative}
+.li:last-child{border:0}.li .a{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.li small{display:block;color:#8A948F;font-size:11px}
+.share{position:absolute;left:0;bottom:-1px;height:3px;background:#01713E;opacity:.5;border-radius:2px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #E1E7E4;display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:10px 0 9px;font-size:11px;color:#8A948F}nav .on{color:#01713E;font-weight:700}
+.login{max-width:360px;margin:60px auto;padding:0 28px;text-align:center}
+.login img{height:110px;margin-bottom:14px}.login h1{font-size:19px;color:#0B3D24;margin-bottom:24px}
+input{width:100%;font-size:16px;padding:13px;border:1px solid #D5DED9;border-radius:10px;margin-bottom:10px}
+.btn{width:100%;background:#01713E;color:#fff;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:600}
+.err{color:#B00020;font-size:13px;min-height:20px;margin:8px 0}.hint{font-size:12px;color:#5F6B66;margin-top:18px;line-height:1.5}
+.muted{color:#8A948F;font-size:13px;text-align:center;padding:30px 0}.out{border:0;background:none;color:#01713E;font-size:13px}
+</style></head><body><div id="app"></div><nav id="nav" hidden></nav>
+<script>
+const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav');
+let tab = 'overview', period = 'this_month';
+const TABS = [['overview','Overview'],['salesperson','Salespeople'],['product','Products'],['customer','Customers'],['stock','Stock']];
+const PERIODS = [['this_month','This month'],['last_month','Last month'],['last_12','12 months']];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = n => n == null ? '—' : Math.abs(n) >= 1e6 ? (Math.trunc(n/1e5)/10) + 'M' : Math.abs(n) >= 1e3 ? (Math.trunc(n/100)/10) + 'K' : Math.round(n).toLocaleString();
+const pct = (p, lowerBetter) => p == null ? '' : `<span class="${(p >= 0) !== !!lowerBetter ? 'up' : 'dn'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(0)}%</span>`;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.eosToken || '')}});
+  if (r.status === 401 && path !== '/api/login') { localStorage.removeItem('eosToken'); showLogin('Please sign in again.'); throw 0; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || 'Cannot reach the server.');
+  return j;
+}
+
+function showLogin(msg = '') {
+  nav.hidden = true;
+  app.innerHTML = `<form class="login"><img src="/static/logo.png" alt=""><h1>EOS Dashboard</h1>
+    <input id="u" placeholder="Username" autocapitalize="none" autocomplete="username">
+    <input id="p" type="password" placeholder="Password" autocomplete="current-password">
+    <div class="err">${esc(msg)}</div><button class="btn">Sign in</button>
+    <div class="hint">Managers and Admins only. Read-only.<br>5 wrong passwords lock the account until an Admin unlocks it.</div></form>`;
+  $('form').onsubmit = async e => {
+    e.preventDefault(); $('.err').textContent = '';
+    try { const j = await api('/api/login', {method: 'POST', body: JSON.stringify({username: $('#u').value, password: $('#p').value})});
+      localStorage.eosToken = j.token; render(); } catch (x) { if (x) $('.err').textContent = x.message; }
+  };
+}
+
+function drawNav() {
+  nav.hidden = false;
+  nav.innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
+  nav.querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; render(); });
+}
+
+const head = (title, withPeriod = true) => `<div class="top"><h1>${title}</h1><span class="pill">Updated ${new Date().toTimeString().slice(0,5)}</span></div>` +
+  (withPeriod ? `<div class="seg">${PERIODS.map(([k, l]) => `<button class="${k === period ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>` : '');
+
+async function render() {
+  if (!localStorage.eosToken) return showLogin();
+  drawNav(); app.innerHTML = '<div class="wrap"><div class="muted">Loading…</div></div>';
+  try {
+    let html;
+    if (tab === 'overview') {
+      const d = await api('/api/overview?period=' + period), max = Math.max(...d.monthly, 1);
+      html = head('Overview') + `<div class="kpis">
+        <div class="k"><div class="l">Sales</div><div class="v">${fmt(d.sales)}</div><div class="d">${pct(d.change_pct)} vs before</div></div>
+        <div class="k"><div class="l">Gross profit</div><div class="v">${fmt(d.margin)}</div><div class="d">${d.margin_pct == null ? '' : d.margin_pct.toFixed(0) + '% margin'}</div></div>
+        <div class="k"><div class="l">Money owed</div><div class="v">${fmt(d.outstanding)}</div><div class="d">${d.invoices} invoices in period</div></div>
+        <div class="k"><div class="l">Overdue</div><div class="v ${d.overdue ? 'warn' : ''}">${fmt(d.overdue)}</div><div class="d ${d.overdue_count ? 'warn' : ''}">${d.overdue_count} invoices</div></div></div>
+        <div class="card"><h3>Sales by month (${esc(d.currency)})</h3><div class="bars">${d.monthly.map(v => `<div style="height:${v / max * 100}%"></div>`).join('')}</div>
+        <div class="months">${d.months.map(m => `<span>${m[0]}</span>`).join('')}</div></div>
+        <div class="card"><h3>Expiring soon (${d.expiring_batches} batches)</h3>${d.expiring.map(e =>
+          `<div class="li"><span>${esc(e.product)}<small>Batch ${esc(e.batch)} · ${esc(e.warehouse)} · ${e.qty}</small></span><span class="a warn">${e.days} days</span></div>`).join('') || '<div class="muted">Nothing expiring soon</div>'}</div>`;
+    } else if (tab === 'stock') {
+      const d = await api('/api/stock');
+      html = head('Stock', false) + `<div class="card"><h3>Warehouses</h3>${d.rows.map(r =>
+        `<div class="li"><span>${esc(r.name)}<small>${r.products} products · ${r.units.toLocaleString()} units</small></span>
+         <span class="a">${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}<small class="${r.expiring || r.expired ? 'warn' : ''}">${r.expiring} expiring · ${r.expired} expired</small></span></div>`).join('')}</div>`;
+    } else {
+      const d = await api(`/api/breakdown/${tab}?period=${period}`);
+      html = head(TABS.find(t => t[0] === tab)[1]) + `<div class="card"><h3>By sales (${esc(d.currency)}) · total ${fmt(d.total)}</h3>${d.rows.map(r =>
+        `<div class="li"><span>${esc(r.name)}<small>${pct(r.change_pct)}${r.overdue ? ` · <span class="warn">${fmt(r.overdue)} overdue</span>` : ''}</small></span>
+         <span class="a">${fmt(r.net)}<small>${r.share.toFixed(0)}%</small></span><span class="share" style="width:${Math.max(r.share, 1)}%"></span></div>`).join('') || '<div class="muted">No sales in this period</div>'}</div>`;
+    }
+    app.innerHTML = `<div class="wrap">${html}<div style="text-align:center;margin:14px 0"><button class="out" id="out">Sign out</button></div></div>`;
+    app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
+    $('#out').onclick = () => { localStorage.removeItem('eosToken'); showLogin(); };
+  } catch (x) { if (x) app.innerHTML = `<div class="wrap"><div class="muted">${esc(x.message)}<br><br><button class="out" onclick="render()">Try again</button></div></div>`; }
+}
+render();
+</script></body></html>

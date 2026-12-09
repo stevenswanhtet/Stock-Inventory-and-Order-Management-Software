@@ -1,0 +1,133 @@
+"""EOS Dashboard web app (draft): a read-only phone dashboard for Managers and Admins.
+
+Phones talk only to this server; only the server holds the database connection.
+
+    ECL_DATABASE_URL=...  ECL_WEB_SECRET=<long random text>  uvicorn webapp.server:app
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from ecl_inventory import db
+from ecl_inventory.models import User
+from ecl_inventory.security import CurrentUser, Perm
+from ecl_inventory.services import analytics, explore, users
+
+SECRET = os.environ.get("ECL_WEB_SECRET", "").encode()
+TOKEN_DAYS = 30
+STATIC = Path(__file__).parent / "static"
+
+app = FastAPI(title="EOS Dashboard", docs_url=None, redoc_url=None)
+db.init_engine(read_only=False)          # sign-in records the login / failed attempts
+
+
+def _sign(data: bytes) -> str:
+    return base64.urlsafe_b64encode(hmac.new(SECRET, data, hashlib.sha256).digest()).decode()
+
+
+def make_token(user_id: int) -> str:
+    body = base64.urlsafe_b64encode(json.dumps({"u": user_id, "e": int(time.time()) + TOKEN_DAYS * 86400}).encode())
+    return f"{body.decode()}.{_sign(body)}"
+
+
+def current(authorization: str = Header("")) -> CurrentUser:
+    """Every request re-checks the user: disabled, locked or demoted users are cut off at once."""
+    try:
+        body, sig = authorization.removeprefix("Bearer ").split(".")
+        if not SECRET or not hmac.compare_digest(sig, _sign(body.encode())):
+            raise ValueError
+        data = json.loads(base64.urlsafe_b64decode(body))
+        if data["e"] < time.time():
+            raise ValueError
+    except (ValueError, KeyError):
+        raise HTTPException(401, "Please sign in again.") from None
+    with db.session_scope() as s:
+        u = s.get(User, data["u"])
+        if u is None or not u.active or users.is_locked(u):
+            raise HTTPException(401, "Please sign in again.")
+        cu = users.to_current(u)
+    if not cu.can(Perm.USE_DASHBOARD_APP):
+        raise HTTPException(403, "The EOS Dashboard is for Managers and Admins.")
+    return cu
+
+
+class Login(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/login")
+def login(body: Login):
+    if not SECRET:
+        raise HTTPException(500, "Server not configured (ECL_WEB_SECRET).")
+    try:
+        with db.session_scope() as s:
+            cu = users.authenticate(s, body.username, body.password)
+    except users.AuthenticationError as exc:
+        raise HTTPException(401, str(exc)) from None
+    if not cu.can(Perm.USE_DASHBOARD_APP):
+        raise HTTPException(403, "The EOS Dashboard is for Managers and Admins.")
+    return {"token": make_token(cu.id), "name": cu.full_name}
+
+
+def _n(x):
+    return None if x is None else float(x)
+
+
+@app.get("/api/overview")
+def overview(period: str = "this_month", u: CurrentUser = Depends(current)):
+    with db.session_scope() as s:
+        m = analytics.meeting_data(s, u, period)
+    monthly = [sum(v[i] for v in m.monthly.values()) for i in range(len(m.months))]
+    return {"period": m.period.label, "currency": m.currency, "sales": _n(m.net_sales),
+            "change_pct": m.change_pct, "margin": _n(m.gross_margin), "margin_pct": m.margin_pct,
+            "invoices": m.invoice_count, "outstanding": _n(m.outstanding), "overdue": _n(m.overdue),
+            "overdue_count": m.overdue_count, "months": m.months, "monthly": [_n(x) for x in monthly],
+            "expiring_batches": m.expiring_batches,
+            "expiring": [{"product": e.product, "batch": e.batch_no, "warehouse": e.warehouse,
+                          "qty": e.quantity, "days": e.days_left} for e in m.expiring[:10]]}
+
+
+@app.get("/api/breakdown/{dim}")
+def breakdown(dim: str, period: str = "this_month", u: CurrentUser = Depends(current)):
+    if dim not in explore.DIMS:
+        raise HTTPException(404)
+    with db.session_scope() as s:
+        b = explore.breakdown(s, u, dim, period)
+    return {"currency": b.currency, "total": _n(b.total.net),
+            "rows": [{"name": r.name, "net": _n(r.net), "share": r.share, "change_pct": r.change_pct,
+                      "margin_pct": r.margin_pct, "qty": r.qty, "outstanding": _n(r.outstanding),
+                      "overdue": _n(r.overdue)} for r in b.rows[:50]]}
+
+
+@app.get("/api/stock")
+def stock(u: CurrentUser = Depends(current)):
+    with db.session_scope() as s:
+        rows, costs, cur, days = explore.warehouses(s, u)
+    return {"currency": cur, "warning_days": days,
+            "rows": [{"name": r.name, "products": r.products, "units": r.units, "value": _n(r.value),
+                      "expiring": r.expiring_batches, "expired": r.expired_batches} for r in rows]}
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")

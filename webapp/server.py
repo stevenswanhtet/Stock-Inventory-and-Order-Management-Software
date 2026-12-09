@@ -7,6 +7,7 @@ Phones talk only to this server; only the server holds the database connection.
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -25,6 +26,7 @@ from ecl_inventory.live import normalise_url
 from ecl_inventory.models import User
 from ecl_inventory.security import CurrentUser, Perm
 from ecl_inventory.services import analytics, explore, users
+from ecl_inventory.services.common import NotFound
 
 SECRET = os.environ.get("ECL_WEB_SECRET", "").encode()
 TOKEN_DAYS = 30
@@ -109,7 +111,7 @@ def breakdown(dim: str, period: str = "this_month", u: CurrentUser = Depends(cur
     with db.session_scope() as s:
         b = explore.breakdown(s, u, dim, period)
     return {"currency": b.currency, "total": _n(b.total.net),
-            "rows": [{"name": r.name, "net": _n(r.net), "share": r.share, "change_pct": r.change_pct,
+            "rows": [{"id": r.id, "name": r.name, "net": _n(r.net), "share": r.share, "change_pct": r.change_pct,
                       "margin_pct": r.margin_pct, "qty": r.qty, "outstanding": _n(r.outstanding),
                       "overdue": _n(r.overdue)} for r in b.rows[:50]]}
 
@@ -119,8 +121,23 @@ def stock(u: CurrentUser = Depends(current)):
     with db.session_scope() as s:
         rows, costs, cur, days = explore.warehouses(s, u)
     return {"currency": cur, "warning_days": days,
-            "rows": [{"name": r.name, "products": r.products, "units": r.units, "value": _n(r.value),
+            "rows": [{"id": r.id, "name": r.name, "products": r.products, "units": r.units, "value": _n(r.value),
                       "expiring": r.expiring_batches, "expired": r.expired_batches} for r in rows]}
+
+
+@app.get("/api/stock/{warehouse_id}")
+def stock_detail(warehouse_id: int, u: CurrentUser = Depends(current)):
+    try:
+        with db.session_scope() as s:
+            d = explore.warehouse_detail(s, u, warehouse_id)
+    except NotFound:
+        raise HTTPException(404, "Warehouse not found.") from None
+    soon = analytics.today() + dt.timedelta(days=d.warning_days)
+    return {"name": d.name, "info": d.info, "currency": d.currency,
+            "rows": [{"name": r.name, "units": r.units, "batches": r.batches, "value": _n(r.value),
+                      "expiry": r.nearest_expiry.strftime("%d %b %Y") if r.nearest_expiry else None,
+                      "expiring": bool(r.nearest_expiry and r.nearest_expiry <= soon)}
+                     for r in sorted(d.products, key=lambda r: r.name.lower())]}
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -31,11 +31,14 @@ nav button{flex:1;border:0;background:none;padding:10px 0 9px;font-size:11px;col
 input{width:100%;font-size:16px;padding:13px;border:1px solid #D5DED9;border-radius:10px;margin-bottom:10px}
 .btn{width:100%;background:#01713E;color:#fff;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:600}
 .err{color:#B00020;font-size:13px;min-height:20px;margin:8px 0}.hint{font-size:12px;color:#5F6B66;margin-top:18px;line-height:1.5}
+.rf{border:1px solid #DFE6E2;background:#fff;border-radius:20px;width:34px;height:30px;margin-left:6px;color:#01713E;font-size:17px;line-height:1}
+.rf.spin{animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.right{display:flex;align-items:center}.tap{cursor:pointer}.back{border:0;background:none;color:#01713E;font-size:15px;margin:4px 0 8px}
 .muted{color:#8A948F;font-size:13px;text-align:center;padding:30px 0}.out{border:0;background:none;color:#01713E;font-size:13px}
 </style></head><body><div id="app"></div><nav id="nav" hidden></nav>
 <script>
 const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav');
-let tab = 'overview', period = 'this_month';
+let tab = 'overview', period = 'this_month', whId = null, loadedAt = 0;
 const TABS = [['overview','Overview'],['salesperson','Salespeople'],['product','Products'],['customer','Customers'],['stock','Stock']];
 const PERIODS = [['this_month','This month'],['last_month','Last month'],['last_12','12 months']];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -67,15 +70,15 @@ function showLogin(msg = '') {
 function drawNav() {
   nav.hidden = false;
   nav.innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
-  nav.querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; render(); });
+  nav.querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; whId = null; render(); });
 }
 
-const head = (title, withPeriod = true) => `<div class="top"><h1>${title}</h1><span class="pill">Updated ${new Date().toTimeString().slice(0,5)}</span></div>` +
+const head = (title, withPeriod = true) => `<div class="top"><h1>${esc(title)}</h1><span class="right"><span class="pill">Updated ${new Date().toTimeString().slice(0,5)}</span><button class="rf" id="rf" aria-label="Refresh">↻</button></span></div>` +
   (withPeriod ? `<div class="seg">${PERIODS.map(([k, l]) => `<button class="${k === period ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>` : '');
 
 async function render() {
   if (!localStorage.eosToken) return showLogin();
-  drawNav(); app.innerHTML = '<div class="wrap"><div class="muted">Loading…</div></div>';
+  drawNav(); const rf = $('#rf'); if (rf) rf.classList.add('spin'); else app.innerHTML = '<div class="wrap"><div class="muted">Loading…</div></div>';
   try {
     let html;
     if (tab === 'overview') {
@@ -89,11 +92,18 @@ async function render() {
         <div class="months">${d.months.map(m => `<span>${m[0]}</span>`).join('')}</div></div>
         <div class="card"><h3>Expiring soon (${d.expiring_batches} batches)</h3>${d.expiring.map(e =>
           `<div class="li"><span>${esc(e.product)}<small>Batch ${esc(e.batch)} · ${esc(e.warehouse)} · ${e.qty}</small></span><span class="a warn">${e.days} days</span></div>`).join('') || '<div class="muted">Nothing expiring soon</div>'}</div>`;
+    } else if (tab === 'stock' && whId) {
+      const d = await api('/api/stock/' + whId);
+      html = `<button class="back" id="bk">‹ All warehouses</button>` + head(d.name, false) +
+        (d.info ? `<div class="muted" style="padding:0 0 10px;text-align:left">${esc(d.info)}</div>` : '') +
+        `<div class="card"><h3>${d.rows.length} products in stock</h3>${d.rows.map(r =>
+        `<div class="li"><span>${esc(r.name)}<small>${r.batches} batch${r.batches === 1 ? '' : 'es'}${r.expiry ? ` · <span class="${r.expiring ? 'warn' : ''}">next expiry ${esc(r.expiry)}</span>` : ''}</small></span>
+         <span class="a"><b>${r.units.toLocaleString()}</b> units<small>${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}</small></span></div>`).join('') || '<div class="muted">No stock in this warehouse</div>'}</div>`;
     } else if (tab === 'stock') {
       const d = await api('/api/stock');
-      html = head('Stock', false) + `<div class="card"><h3>Warehouses</h3>${d.rows.map(r =>
-        `<div class="li"><span>${esc(r.name)}<small>${r.products} products · ${r.units.toLocaleString()} units</small></span>
-         <span class="a">${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}<small class="${r.expiring || r.expired ? 'warn' : ''}">${r.expiring} expiring · ${r.expired} expired</small></span></div>`).join('')}</div>`;
+      html = head('Stock', false) + `<div class="card"><h3>Warehouses · tap one for its products</h3>${d.rows.map(r =>
+        `<div class="li tap" data-w="${r.id}"><span>${esc(r.name)}<small>${r.products} products · ${r.units.toLocaleString()} units</small></span>
+         <span class="a">${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}<small class="${r.expiring || r.expired ? 'warn' : ''}">${r.expiring} expiring · ${r.expired} expired ›</small></span></div>`).join('')}</div>`;
     } else {
       const d = await api(`/api/breakdown/${tab}?period=${period}`);
       html = head(TABS.find(t => t[0] === tab)[1]) + `<div class="card"><h3>By sales (${esc(d.currency)}) · total ${fmt(d.total)}</h3>${d.rows.map(r =>
@@ -101,9 +111,17 @@ async function render() {
          <span class="a">${fmt(r.net)}<small>${r.share.toFixed(0)}%</small></span><span class="share" style="width:${Math.max(r.share, 1)}%"></span></div>`).join('') || '<div class="muted">No sales in this period</div>'}</div>`;
     }
     app.innerHTML = `<div class="wrap">${html}<div style="text-align:center;margin:14px 0"><button class="out" id="out">Sign out</button></div></div>`;
+    loadedAt = Date.now();
     app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
+    app.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { whId = b.dataset.w; render(); scrollTo(0, 0); });
+    if ($('#bk')) $('#bk').onclick = () => { whId = null; render(); };
+    $('#rf').onclick = render;
     $('#out').onclick = () => { localStorage.removeItem('eosToken'); showLogin(); };
   } catch (x) { if (x) app.innerHTML = `<div class="wrap"><div class="muted">${esc(x.message)}<br><br><button class="out" onclick="render()">Try again</button></div></div>`; }
 }
+// Coming back to the app after 3+ minutes in the background reloads the figures.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && localStorage.eosToken && Date.now() - loadedAt > 180000) render();
+});
 render();
 </script></body></html>

@@ -1,4 +1,4 @@
-# Build from the repository root:  docker build -f webapp/Dockerfile -t eos-web .
+# EOS Dashboard web app (webapp/). Build: docker build -t eos-web .
 FROM python:3.12-slim
 WORKDIR /app
 RUN pip install --no-cache-dir "sqlalchemy>=2" "psycopg[binary]>=3.1" fastapi uvicorn

@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ecl_inventory import db
+from ecl_inventory.config import get_database_url
+from ecl_inventory.live import normalise_url
 from ecl_inventory.models import User
 from ecl_inventory.security import CurrentUser, Perm
 from ecl_inventory.services import analytics, explore, users
@@ -29,7 +31,8 @@ TOKEN_DAYS = 30
 STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="EOS Dashboard", docs_url=None, redoc_url=None)
-db.init_engine(read_only=False)          # sign-in records the login / failed attempts
+# Accepts the plain postgresql:// string a provider shows. Sign-in records logins, so not read-only.
+db.init_engine(normalise_url(get_database_url()))
 
 
 def _sign(data: bytes) -> str:

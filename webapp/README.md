@@ -7,5 +7,5 @@ Settings (environment variables): `ECL_DATABASE_URL` (the staff ecl_app / pool c
 `ECL_WEB_SECRET` (long random text that signs the 30-day sign-in tokens).
 
 Try locally: `ECL_DATABASE_URL=sqlite:///demo.db ECL_WEB_SECRET=x uvicorn webapp.server:app`
-then open http://localhost:8000. Deploy: `webapp/Dockerfile` (e.g. Google Cloud Run or
+then open http://localhost:8000. Deploy: the `Dockerfile` in the repository root (e.g. Google Cloud Run or
 DigitalOcean App Platform). Status: draft, not for live use yet.

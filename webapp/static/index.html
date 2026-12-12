@@ -34,11 +34,16 @@ input{width:100%;font-size:16px;padding:13px;border:1px solid #D5DED9;border-rad
 .rf{border:1px solid #DFE6E2;background:#fff;border-radius:20px;width:34px;height:30px;margin-left:6px;color:#01713E;font-size:17px;line-height:1}
 .rf.spin{animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 .right{display:flex;align-items:center}.tap{cursor:pointer}.back{border:0;background:none;color:#01713E;font-size:15px;margin:4px 0 8px}
-.muted{color:#8A948F;font-size:13px;text-align:center;padding:30px 0}.out{border:0;background:none;color:#01713E;font-size:13px}
+.muted{color:#8A948F;font-size:13px;text-align:center;padding:30px 0}
+.flt{display:flex;gap:8px;margin-bottom:12px}.flt select{flex:1;min-width:0;font-size:13px;padding:8px;border:1px solid #D5DED9;border-radius:9px;background:#fff;color:#1D2321}
+.flt select.set{border-color:#01713E;color:#01713E;font-weight:600}.info{color:#5F6B66;font-size:12px;margin:-6px 0 12px}
+.tap .a::after{content:' ›';color:#A9B3AE}.out{border:0;background:none;color:#01713E;font-size:13px}
 </style></head><body><div id="app"></div><nav id="nav" hidden></nav>
 <script>
 const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav');
-let tab = 'overview', period = 'this_month', whId = null, loadedAt = 0;
+let tab = 'overview', period = 'this_month', whId = null, loadedAt = 0, dept = '', sp = '', stack = [], lists = null;
+const DIM = {salesperson: 'Salespeople', product: 'Products', customer: 'Customers', department: 'Departments'};
+const q = () => `period=${period}${dept ? '&dept=' + dept : ''}${sp ? '&sp=' + sp : ''}`;
 const TABS = [['overview','Overview'],['salesperson','Salespeople'],['product','Products'],['customer','Customers'],['stock','Stock']];
 const PERIODS = [['this_month','This month'],['last_month','Last month'],['last_12','12 months']];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -70,28 +75,50 @@ function showLogin(msg = '') {
 function drawNav() {
   nav.hidden = false;
   nav.innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
-  nav.querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; whId = null; render(); });
+  nav.querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; whId = null; stack = []; render(); scrollTo(0, 0); });
 }
 
 const head = (title, withPeriod = true) => `<div class="top"><h1>${esc(title)}</h1><span class="right"><span class="pill">Updated ${new Date().toTimeString().slice(0,5)}</span><button class="rf" id="rf" aria-label="Refresh">↻</button></span></div>` +
-  (withPeriod ? `<div class="seg">${PERIODS.map(([k, l]) => `<button class="${k === period ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>` : '');
+  (withPeriod ? `<div class="seg">${PERIODS.map(([k, l]) => `<button class="${k === period ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>` +
+  (lists ? `<div class="flt"><select id="fd" class="${dept ? 'set' : ''}"><option value="">All departments</option>${lists.departments.map(o => `<option value="${o.id}" ${String(o.id) === dept ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select>
+   <select id="fs" class="${sp ? 'set' : ''}"><option value="">All salespeople</option>${lists.salespeople.map(o => `<option value="${o.id}" ${String(o.id) === sp ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></div>` : '') : '');
+const rowsList = (rows, dim, cur) => rows.map(r =>
+  `<div class="li tap" data-d="${dim}" data-id="${r.id ?? 'none'}"><span>${esc(r.name)}</span><span class="a">${fmt(r.net)} ${esc(cur)}</span></div>`).join('');
 
 async function render() {
   if (!localStorage.eosToken) return showLogin();
   drawNav(); const rf = $('#rf'); if (rf) rf.classList.add('spin'); else app.innerHTML = '<div class="wrap"><div class="muted">Loading…</div></div>';
   try {
     let html;
+    if (!lists) lists = await api('/api/filters').catch(x => { if (!x) throw x; return null; });
     if (tab === 'overview') {
-      const d = await api('/api/overview?period=' + period), max = Math.max(...d.monthly, 1);
+      const [d, dp] = await Promise.all([api('/api/overview?' + q()), api('/api/breakdown/department?' + q())]), max = Math.max(...d.monthly, 1);
       html = head('Overview') + `<div class="kpis">
-        <div class="k"><div class="l">Sales</div><div class="v">${fmt(d.sales)}</div><div class="d">${pct(d.change_pct)} vs before</div></div>
+        <div class="k"><div class="l">Sales</div><div class="v">${fmt(d.sales)}</div><div class="d">${pct(d.change_pct)} vs before · ${d.invoices} invoices</div></div>
         <div class="k"><div class="l">Gross profit</div><div class="v">${fmt(d.margin)}</div><div class="d">${d.margin_pct == null ? '' : d.margin_pct.toFixed(0) + '% margin'}</div></div>
-        <div class="k"><div class="l">Money owed</div><div class="v">${fmt(d.outstanding)}</div><div class="d">${d.invoices} invoices in period</div></div>
+        <div class="k"><div class="l">Money owed today</div><div class="v">${fmt(d.outstanding)}</div><div class="d">All unpaid invoices</div></div>
         <div class="k"><div class="l">Overdue</div><div class="v ${d.overdue ? 'warn' : ''}">${fmt(d.overdue)}</div><div class="d ${d.overdue_count ? 'warn' : ''}">${d.overdue_count} invoices</div></div></div>
         <div class="card"><h3>Sales by month (${esc(d.currency)})</h3><div class="bars">${d.monthly.map(v => `<div style="height:${v / max * 100}%"></div>`).join('')}</div>
         <div class="months">${d.months.map(m => `<span>${m[0]}</span>`).join('')}</div></div>
+        <div class="card"><h3>Departments · tap for details</h3>${rowsList(dp.rows.filter(r => r.net), 'department', d.currency) || '<div class="muted">No sales in this period</div>'}</div>
         <div class="card"><h3>Expiring soon (${d.expiring_batches} batches)</h3>${d.expiring.map(e =>
           `<div class="li"><span>${esc(e.product)}<small>Batch ${esc(e.batch)} · ${esc(e.warehouse)} · ${e.qty}</small></span><span class="a warn">${e.days} days</span></div>`).join('') || '<div class="muted">Nothing expiring soon</div>'}</div>`;
+    } else if (stack.length) {
+      const [dim, key] = stack[stack.length - 1], d = await api(`/api/detail/${dim}/${key}?` + q()), max = Math.max(...d.trend, 1), c = esc(d.currency);
+      const lbl = {salesperson: 'Top salespeople', product: 'Top products', customer: 'Top customers', department: 'By department'};
+      html = `<button class="back" id="bk">‹ Back</button>` + head(d.name) + (d.info ? `<div class="info">${esc(d.info)}</div>` : '') + `<div class="kpis">
+        <div class="k"><div class="l">Sales</div><div class="v">${fmt(d.net)}</div><div class="d">${pct(d.change_pct)} vs before · ${d.invoice_count} invoices</div></div>
+        ${d.margin != null ? `<div class="k"><div class="l">Gross profit</div><div class="v">${fmt(d.margin)}</div><div class="d">${d.margin_pct == null ? '' : d.margin_pct.toFixed(0) + '% margin'}</div></div>`
+          : `<div class="k"><div class="l">Units sold</div><div class="v">${d.qty.toLocaleString()}</div><div class="d">in period</div></div>`}
+        ${d.outstanding != null ? `<div class="k"><div class="l">Money owed today</div><div class="v">${fmt(d.outstanding)}</div><div class="d">All unpaid invoices</div></div>
+        <div class="k"><div class="l">Overdue</div><div class="v ${d.overdue ? 'warn' : ''}">${fmt(d.overdue)}</div><div class="d">past due date</div></div>` : ''}</div>
+        <div class="card"><h3>Sales by month (${c})</h3><div class="bars">${d.trend.map(v => `<div style="height:${v / max * 100}%"></div>`).join('')}</div>
+        <div class="months">${d.months.map(m => `<span>${m[0]}</span>`).join('')}</div></div>` +
+        Object.entries(d.splits).filter(([, r]) => r.length).map(([k, r]) => `<div class="card"><h3>${lbl[k]}</h3>${rowsList(r, k, d.currency)}</div>`).join('') +
+        (d.ageing.length ? `<div class="card"><h3>Money owed by age</h3>${d.ageing.map(a => `<div class="li"><span>${esc(a.label)}</span><span class="a ${a.label === 'Not due' ? '' : 'warn'}">${fmt(a.amount)} ${c}</span></div>`).join('')}</div>` : '') +
+        (d.stock.length ? `<div class="card"><h3>Stock by batch</h3>${d.stock.map(x => `<div class="li"><span>${esc(x.warehouse)}<small>Batch ${esc(x.batch)} · expires ${esc(x.expiry)}</small></span><span class="a"><b>${x.qty.toLocaleString()}</b> units</span></div>`).join('')}</div>` : '') +
+        `<div class="card"><h3>Invoices in period</h3>${d.invoices.map(i => `<div class="li"><span>${esc(i.number)}<small>${esc(i.date)} · ${esc(i.customer)}</small></span><span class="a">${fmt(i.net)}<small class="${i.balance ? 'warn' : ''}">${esc(i.status)}</small></span></div>`).join('') || '<div class="muted">No invoices in this period</div>'}
+        ${d.invoices_more ? `<div class="muted" style="padding:8px 0 0">and ${d.invoices_more} more (see the desktop dashboard)</div>` : ''}</div>`;
     } else if (tab === 'stock' && whId) {
       const d = await api('/api/stock/' + whId);
       html = `<button class="back" id="bk">‹ All warehouses</button>` + head(d.name, false) +
@@ -103,25 +130,30 @@ async function render() {
       const d = await api('/api/stock');
       html = head('Stock', false) + `<div class="card"><h3>Warehouses · tap one for its products</h3>${d.rows.map(r =>
         `<div class="li tap" data-w="${r.id}"><span>${esc(r.name)}<small>${r.products} products · ${r.units.toLocaleString()} units</small></span>
-         <span class="a">${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}<small class="${r.expiring || r.expired ? 'warn' : ''}">${r.expiring} expiring · ${r.expired} expired ›</small></span></div>`).join('')}</div>`;
+         <span class="a">${r.value == null ? '' : fmt(r.value) + ' ' + esc(d.currency)}<small class="${r.expiring || r.expired ? 'warn' : ''}">${r.expiring} expiring · ${r.expired} expired</small></span></div>`).join('')}</div>`;
     } else {
-      const d = await api(`/api/breakdown/${tab}?period=${period}`);
-      html = head(TABS.find(t => t[0] === tab)[1]) + `<div class="card"><h3>By sales (${esc(d.currency)}) · total ${fmt(d.total)}</h3>${d.rows.map(r =>
-        `<div class="li"><span>${esc(r.name)}<small>${pct(r.change_pct)}${r.overdue ? ` · <span class="warn">${fmt(r.overdue)} overdue</span>` : ''}</small></span>
+      const d = await api(`/api/breakdown/${tab}?` + q());
+      html = head(TABS.find(t => t[0] === tab)[1]) + `<div class="card"><h3>By sales (${esc(d.currency)}) · total ${fmt(d.total)} · tap for details</h3>${d.rows.map(r =>
+        `<div class="li tap" data-d="${tab}" data-id="${r.id ?? 'none'}"><span>${esc(r.name)}<small>${pct(r.change_pct)}${r.overdue ? ` · <span class="warn">${fmt(r.overdue)} overdue</span>` : ''}</small></span>
          <span class="a">${fmt(r.net)}<small>${r.share.toFixed(0)}%</small></span><span class="share" style="width:${Math.max(r.share, 1)}%"></span></div>`).join('') || '<div class="muted">No sales in this period</div>'}</div>`;
     }
     app.innerHTML = `<div class="wrap">${html}<div style="text-align:center;margin:14px 0"><button class="out" id="out">Sign out</button></div></div>`;
     loadedAt = Date.now();
     app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
-    app.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { whId = b.dataset.w; render(); scrollTo(0, 0); });
-    if ($('#bk')) $('#bk').onclick = () => { whId = null; render(); };
+    app.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { whId = b.dataset.w; history.pushState({}, ''); render(); scrollTo(0, 0); });
+    app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { stack.push([b.dataset.d, b.dataset.id]); history.pushState({}, ''); render(); scrollTo(0, 0); });
+    if ($('#fd')) $('#fd').onchange = e => { dept = e.target.value; render(); };
+    if ($('#fs')) $('#fs').onchange = e => { sp = e.target.value; render(); };
+    if ($('#bk')) $('#bk').onclick = () => history.back();
     $('#rf').onclick = render;
-    $('#out').onclick = () => { localStorage.removeItem('eosToken'); showLogin(); };
+    $('#out').onclick = () => { localStorage.removeItem('eosToken'); lists = null; showLogin(); };
   } catch (x) { if (x) app.innerHTML = `<div class="wrap"><div class="muted">${esc(x.message)}<br><br><button class="out" onclick="render()">Try again</button></div></div>`; }
 }
 // Coming back to the app after 3+ minutes in the background reloads the figures.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && localStorage.eosToken && Date.now() - loadedAt > 180000) render();
 });
+// Back button / back swipe on the phone steps back one screen.
+addEventListener('popstate', () => { if (stack.length) stack.pop(); else whId = null; render(); scrollTo(0, 0); });
 render();
 </script></body></html>

@@ -25,7 +25,7 @@ from ecl_inventory.config import get_database_url
 from ecl_inventory.live import normalise_url
 from ecl_inventory.models import User
 from ecl_inventory.security import CurrentUser, Perm
-from ecl_inventory.services import analytics, explore, users
+from ecl_inventory.services import analytics, explore, sales, users
 from ecl_inventory.services.common import NotFound
 
 SECRET = os.environ.get("ECL_WEB_SECRET", "").encode()
@@ -91,9 +91,10 @@ def _n(x):
 
 
 @app.get("/api/overview")
-def overview(period: str = "this_month", u: CurrentUser = Depends(current)):
+def overview(period: str = "this_month", dept: int | None = None, sp: int | None = None,
+             u: CurrentUser = Depends(current)):
     with db.session_scope() as s:
-        m = analytics.meeting_data(s, u, period)
+        m = analytics.meeting_data(s, u, period, department_id=dept, salesperson_id=sp)
     monthly = [sum(v[i] for v in m.monthly.values()) for i in range(len(m.months))]
     return {"period": m.period.label, "currency": m.currency, "sales": _n(m.net_sales),
             "change_pct": m.change_pct, "margin": _n(m.gross_margin), "margin_pct": m.margin_pct,
@@ -105,15 +106,52 @@ def overview(period: str = "this_month", u: CurrentUser = Depends(current)):
 
 
 @app.get("/api/breakdown/{dim}")
-def breakdown(dim: str, period: str = "this_month", u: CurrentUser = Depends(current)):
+def breakdown(dim: str, period: str = "this_month", dept: int | None = None, sp: int | None = None,
+              u: CurrentUser = Depends(current)):
     if dim not in explore.DIMS:
         raise HTTPException(404)
     with db.session_scope() as s:
-        b = explore.breakdown(s, u, dim, period)
+        b = explore.breakdown(s, u, dim, period, department_id=dept, salesperson_id=sp)
     return {"currency": b.currency, "total": _n(b.total.net),
             "rows": [{"id": r.id, "name": r.name, "net": _n(r.net), "share": r.share, "change_pct": r.change_pct,
                       "margin_pct": r.margin_pct, "qty": r.qty, "outstanding": _n(r.outstanding),
                       "overdue": _n(r.overdue)} for r in b.rows[:50]]}
+
+
+@app.get("/api/filters")
+def filters(u: CurrentUser = Depends(current)):
+    with db.session_scope() as s:
+        depts = [{"id": d.id, "name": d.name} for d in sales.list_departments(s)]
+        reps = [{"id": r.id, "name": r.full_name} for r in sales.list_salespeople(s)]
+    return {"departments": depts, "salespeople": reps}
+
+
+@app.get("/api/detail/{dim}/{key}")
+def detail(dim: str, key: str, period: str = "this_month", dept: int | None = None, sp: int | None = None,
+           u: CurrentUser = Depends(current)):
+    """One salesperson / product / customer / department; key "none" is Unassigned."""
+    if dim not in explore.DIMS:
+        raise HTTPException(404)
+    try:
+        k = None if key == "none" else int(key)
+        with db.session_scope() as s:
+            d = explore.detail(s, u, dim, k, period, department_id=dept, salesperson_id=sp)
+    except (ValueError, NotFound):
+        raise HTTPException(404, "Not found.") from None
+    r = d.row
+    change = float((r.net - r.prev) / r.prev * 100) if r.prev else None
+    return {"name": d.name, "info": d.info, "period": d.period.label, "currency": d.currency,
+            "net": _n(r.net), "change_pct": change, "qty": r.qty, "invoice_count": len(r.invoices),
+            "margin": _n(r.margin), "margin_pct": float(r.margin / r.net * 100) if r.margin is not None and r.net else None,
+            "outstanding": _n(r.outstanding), "overdue": _n(r.overdue),
+            "months": d.months, "trend": [_n(x) for x in d.trend],
+            "splits": {k2: [{"id": i, "name": n, "net": _n(v)} for i, n, v in rows[:5]] for k2, rows in d.splits.items()},
+            "ageing": [{"label": a, "amount": _n(v)} for a, v in d.ageing if v],
+            "invoices": [{"number": i.number, "date": i.date.strftime("%d %b"), "customer": i.customer,
+                          "net": _n(i.net), "balance": _n(i.balance), "status": i.status} for i in d.invoices[:20]],
+            "invoices_more": max(len(d.invoices) - 20, 0),
+            "stock": [{"warehouse": x.warehouse, "batch": x.batch_no, "expiry": x.expiry.strftime("%d %b %Y"),
+                       "qty": x.qty} for x in d.stock]}
 
 
 @app.get("/api/stock")

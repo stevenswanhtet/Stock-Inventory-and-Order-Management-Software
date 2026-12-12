@@ -122,7 +122,7 @@ def breakdown(dim: str, period: str = "this_month", dept: int | None = None, sp:
 def filters(u: CurrentUser = Depends(current)):
     with db.session_scope() as s:
         depts = [{"id": d.id, "name": d.name} for d in sales.list_departments(s)]
-        reps = [{"id": r.id, "name": r.full_name} for r in sales.list_salespeople(s)]
+        reps = [{"id": r.id, "name": r.full_name, "dept": r.department_id} for r in sales.list_salespeople(s)]
     return {"departments": depts, "salespeople": reps}
 
 

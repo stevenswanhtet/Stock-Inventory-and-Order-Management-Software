@@ -132,6 +132,7 @@ class MeetingData:
     outstanding: Decimal = Z
     overdue: Decimal = Z
     overdue_count: int = 0
+    outstanding_count: int = 0           # open invoices with money still owed
 
     @property
     def change_pct(self) -> float | None:
@@ -249,6 +250,7 @@ def meeting_data(session: Session, user: CurrentUser, period_key: str = "this_mo
             late = (t - inv.due_date).days
             buckets[age_bucket(late)] += inv.balance
             out.outstanding += inv.balance
+            out.outstanding_count += 1
             if late > 0:
                 out.overdue += inv.balance
                 out.overdue_count += 1

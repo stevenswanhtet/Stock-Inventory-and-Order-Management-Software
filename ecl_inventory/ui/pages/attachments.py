@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from ...security import Perm
 from ...services import sales
+from ...services.common import ATTACHMENTS_ENABLED  # noqa: F401  (re-exported for the order screens)
 from ..widgets import confirm, fmt_date, run_service
 
 
@@ -41,11 +42,6 @@ def open_bytes(name: str, data: bytes) -> None:
     path = out / safe
     path.write_bytes(data)
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-
-
-# Switched off in 0.2 to save database storage. The code stays so it can be switched back on;
-# files already attached stay in the database, unseen.
-ATTACHMENTS_ENABLED = False
 
 
 class AttachmentsPanel(QWidget):

@@ -77,6 +77,9 @@ def to_decimal(value, field: str = "value") -> Decimal:
 
 # Long lists show the newest records only; search or filter to reach older ones.
 LIST_LIMIT = 5000
+# File attachments on customer orders are switched off in 0.2 to save database storage. The code
+# stays so they can be switched back on; files already attached stay in the database, unseen.
+ATTACHMENTS_ENABLED = False
 
 DOC_PREFIX = {"SO": "SO", "PO": "PO", "INV": "INV", "SR": "SR"}
 

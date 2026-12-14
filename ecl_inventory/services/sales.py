@@ -26,6 +26,7 @@ from ..models import (
 from ..security import CurrentUser, Perm, Role
 from . import inventory
 from .common import (
+    ATTACHMENTS_ENABLED,
     LIST_LIMIT,
     InsufficientStock,
     NotFound,
@@ -237,6 +238,8 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
                   selectinload(SalesOrder.invoice).selectinload(Invoice.payments))
          .where(visible_to(user, SalesOrder))
          .order_by(SalesOrder.id.desc()))
+    if ATTACHMENTS_ENABLED:
+        q = q.options(selectinload(SalesOrder.attachments))
     if department_id:
         q = q.where(SalesOrder.department_id == department_id)
     if salesperson_id:

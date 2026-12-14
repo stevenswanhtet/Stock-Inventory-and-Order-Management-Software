@@ -38,3 +38,19 @@ def test_export_period_limits_dated_sheets_only(world, tmp_path):
 def test_export_is_admin_only(world, tmp_path, role):
     with db.session_scope() as s, pytest.raises(PermissionDenied):
         export.export_all(s, world[role], tmp_path / "x.xlsx")
+
+
+def test_export_text_is_never_a_formula_and_control_characters_are_removed(world, tmp_path):
+    from ecl_inventory.models import Customer
+    with db.session_scope() as s:
+        c = s.query(Customer).first()
+        c.name = '=HYPERLINK("http://x","click")'
+        c.billing_address = "Line one\x07\x1b end"
+    path = tmp_path / "all.xlsx"
+    with db.session_scope() as s:
+        export.export_all(s, world["admin"], path)
+    rows = list(load_workbook(path)["Customers"].iter_rows(values_only=False))
+    cells = [c for row in rows[1:] for c in row]
+    name = next(c for c in cells if isinstance(c.value, str) and c.value.startswith("=HYPERLINK"))
+    assert name.data_type == "s"                      # stored as text, not run as a formula
+    assert any(c.value == "Line one end" for c in cells)

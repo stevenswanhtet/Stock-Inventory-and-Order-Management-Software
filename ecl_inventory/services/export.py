@@ -12,6 +12,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy import Table, select
@@ -82,7 +83,15 @@ def _heading(col) -> str:
 
 
 def _cell(ws, v):
-    """Dates and times shown as dates in Excel (not as numbers)."""
+    """Dates and times shown as dates in Excel (not as numbers). Text is always text: a note
+    starting with '=' never becomes a formula, and characters Excel cannot store are dropped."""
+    if isinstance(v, str):
+        v = ILLEGAL_CHARACTERS_RE.sub("", v)
+        if v[:1] in ("=", "+", "-", "@"):
+            c = WriteOnlyCell(ws, v)
+            c.data_type = "s"
+            return c
+        return v
     if isinstance(v, dt.datetime):
         c = WriteOnlyCell(ws, v)
         c.number_format = "dd mmm yyyy hh:mm"
@@ -92,6 +101,11 @@ def _cell(ws, v):
         c.number_format = "dd mmm yyyy"
         return c
     return v
+
+
+def _utc_midnight(day: dt.date) -> dt.datetime:
+    """Local midnight of ``day`` as the naive UTC time the database stores."""
+    return (dt.datetime.combine(day, dt.time()).astimezone(dt.timezone.utc).replace(tzinfo=None))
 
 
 def export_all(session: Session, user: CurrentUser, path: str | Path,
@@ -120,10 +134,10 @@ def export_all(session: Session, user: CurrentUser, path: str | Path,
             else:
                 dc = tab.c[dated]
             if start:
-                q = q.where(dc >= (dt.datetime.combine(start, dt.time()) if dc.name == "timestamp" else start))
+                q = q.where(dc >= (_utc_midnight(start) if dc.name == "timestamp" else start))
             if end:
-                q = q.where(dc < (dt.datetime.combine(end + dt.timedelta(days=1), dt.time())
-                                  if dc.name == "timestamp" else end + dt.timedelta(days=1)))
+                nxt = end + dt.timedelta(days=1)
+                q = q.where(dc < (_utc_midnight(nxt) if dc.name == "timestamp" else nxt))
         maps = []
         for c in cols:
             fk = next(iter(c.foreign_keys), None)

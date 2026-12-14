@@ -15,9 +15,13 @@ together, 0.1 cannot use an upgraded database.
 
 * **Export all data to Excel** (Admin, Company Settings): one workbook, a sheet per kind of
   data, names instead of ID numbers, all time or a date range.
+* **EOS Dashboard web app** (phone, Managers and Admins, read-only): tap a salesperson,
+  product or customer for its detail; Department and Salesperson filters; tap a warehouse
+  for its products; refresh button. Wrong passwords there only pause sign-in for 15
+  minutes and never lock the account; changing a password signs out every phone.
 * **Customer orders**: Note box. Orders list shows Paid / Part paid / Unpaid / Overdue.
   File attachments are built but switched off to save database storage
-  (`ATTACHMENTS_ENABLED` in `ui/pages/attachments.py`).
+  (`ATTACHMENTS_ENABLED` in `services/common.py`).
 * **Picking**: warehouse staff can change which batches an approved order takes
   (*Change batches...* on the pick list); first-expiry-first stays the default.
 * **Invoices**: company MMQR code printed with the amount due; voided payments shown

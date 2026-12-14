@@ -53,8 +53,8 @@ def make_token(user_id: int, password_hash: str) -> str:
     return f"{body.decode()}.{_sign(body)}"
 
 
-# Wrong passwords on this public page only pause sign-in for that name from that address; they
-# never lock the account in the desktop app (anyone on the internet could do that).
+# Wrong passwords on this public page only pause sign-in for that name; they never lock the
+# account in the desktop app (anyone on the internet could do that to the Admin).
 FAIL_LIMIT, FAIL_WINDOW = 5, 15 * 60
 _fails: dict[tuple[str, str], list[float]] = {}
 
@@ -83,7 +83,7 @@ def current(authorization: str = Header("")) -> CurrentUser:
     except (ValueError, KeyError, TypeError):
         raise HTTPException(401, "Please sign in again.") from None
     with db.session_scope() as s:
-        u = s.get(User, data.get("u"))
+        u = s.get(User, data.get("u")) if isinstance(data.get("u"), int) else None
         if (u is None or not u.active or users.is_locked(u) or u.must_change_password
                 or not hmac.compare_digest(str(data.get("p", "")), _pw_tag(u.password_hash))):
             raise HTTPException(401, "Please sign in again.")
@@ -132,36 +132,16 @@ def _n(x):
     return None if x is None else float(x)
 
 
-@app.get("/api/filters")
-def filters(u: CurrentUser = Depends(current)):
-    """Choices for the Department and Salesperson filters (salespeople only for those who may
-    see everyone's sales)."""
-    with db.session_scope() as s:
-        depts = [{"id": d.id, "name": d.name} for d in sales.list_departments(s)]
-        people = ([{"id": p.id, "name": p.full_name} for p in sales.list_salespeople(s)]
-                  if u.can(Perm.VIEW_ALL_SALES) else [])
-    return {"departments": depts, "salespeople": people}
-
-
-def _guard(fn, *args, **kw):
-    try:
-        return fn(*args, **kw)
-    except NotFound as exc:
-        raise HTTPException(404, str(exc)) from None
-    except PermissionDenied as exc:
-        raise HTTPException(403, str(exc)) from None
-
-
 @app.get("/api/overview")
 def overview(period: str = "this_month", dept: int | None = None, sp: int | None = None,
              u: CurrentUser = Depends(current)):
     with db.session_scope() as s:
-        m = _guard(analytics.meeting_data, s, u, period, dept, sp)
+        m = analytics.meeting_data(s, u, period, department_id=dept, salesperson_id=sp)
     monthly = [sum(v[i] for v in m.monthly.values()) for i in range(len(m.months))]
     return {"period": m.period.label, "currency": m.currency, "sales": _n(m.net_sales),
             "change_pct": m.change_pct, "margin": _n(m.gross_margin), "margin_pct": m.margin_pct,
             "invoices": m.invoice_count, "outstanding": _n(m.outstanding), "overdue": _n(m.overdue),
-            "overdue_count": m.overdue_count, "outstanding_count": m.outstanding_count, "months": m.months, "monthly": [_n(x) for x in monthly],
+            "overdue_count": m.overdue_count, "months": m.months, "monthly": [_n(x) for x in monthly],
             "expiring_batches": m.expiring_batches,
             "expiring": [{"product": e.product, "batch": e.batch_no, "warehouse": e.warehouse,
                           "qty": e.quantity, "days": e.days_left} for e in m.expiring[:10]]}
@@ -173,39 +153,49 @@ def breakdown(dim: str, period: str = "this_month", dept: int | None = None, sp:
     if dim not in explore.DIMS:
         raise HTTPException(404)
     with db.session_scope() as s:
-        b = _guard(explore.breakdown, s, u, dim, period, department_id=dept, salesperson_id=sp)
+        b = explore.breakdown(s, u, dim, period, department_id=dept, salesperson_id=sp)
     return {"currency": b.currency, "total": _n(b.total.net),
             "rows": [{"id": r.id, "name": r.name, "net": _n(r.net), "share": r.share, "change_pct": r.change_pct,
                       "margin_pct": r.margin_pct, "qty": r.qty, "outstanding": _n(r.outstanding),
                       "overdue": _n(r.overdue)} for r in b.rows[:50]]}
 
 
+@app.get("/api/filters")
+def filters(u: CurrentUser = Depends(current)):
+    with db.session_scope() as s:
+        depts = [{"id": d.id, "name": d.name} for d in sales.list_departments(s)]
+        reps = [{"id": r.id, "name": r.full_name, "dept": r.department_id} for r in sales.list_salespeople(s)]
+    return {"departments": depts, "salespeople": reps}
+
+
 @app.get("/api/detail/{dim}/{key}")
-def detail(dim: str, key: str, period: str = "this_month", dept: int | None = None,
-           sp: int | None = None, u: CurrentUser = Depends(current)):
-    """One salesperson / product / customer: figures, 12-month trend, top splits, invoices.
-    ``key`` is the id, or "none" for Unassigned."""
+def detail(dim: str, key: str, period: str = "this_month", dept: int | None = None, sp: int | None = None,
+           u: CurrentUser = Depends(current)):
+    """One salesperson / product / customer / department; key "none" is Unassigned."""
     if dim not in explore.DIMS:
         raise HTTPException(404)
     try:
         k = None if key == "none" else int(key)
-    except ValueError:
-        raise HTTPException(404) from None
-    with db.session_scope() as s:
-        d = _guard(explore.detail, s, u, dim, k, period, department_id=dept, salesperson_id=sp)
-        r = d.row
-        return {
-            "name": d.name, "info": d.info, "currency": d.currency, "period": d.period.label,
-            "net": _n(r.net), "change_pct": r.change_pct, "margin_pct": r.margin_pct, "qty": r.qty,
-            "invoice_count": len(r.invoices), "outstanding": _n(r.outstanding), "overdue": _n(r.overdue),
+        with db.session_scope() as s:
+            d = explore.detail(s, u, dim, k, period, department_id=dept, salesperson_id=sp)
+    except (ValueError, NotFound):
+        raise HTTPException(404, "Not found.") from None
+    except PermissionDenied as exc:
+        raise HTTPException(403, str(exc)) from None
+    r = d.row
+    change = float((r.net - r.prev) / r.prev * 100) if r.prev else None
+    return {"name": d.name, "info": d.info, "period": d.period.label, "currency": d.currency,
+            "net": _n(r.net), "change_pct": change, "qty": r.qty, "invoice_count": len(r.invoices),
+            "margin": _n(r.margin), "margin_pct": float(r.margin / r.net * 100) if r.margin is not None and r.net else None,
+            "outstanding": _n(r.outstanding), "overdue": _n(r.overdue),
             "months": d.months, "trend": [_n(x) for x in d.trend],
-            "splits": {explore.DIM_LABEL[dk]: [{"name": nm, "net": _n(v)} for _, nm, v in rows[:5]]
-                       for dk, rows in d.splits.items() if rows},
+            "splits": {k2: [{"id": i, "name": n, "net": _n(v)} for i, n, v in rows[:5]] for k2, rows in d.splits.items()},
+            "ageing": [{"label": a, "amount": _n(v)} for a, v in d.ageing if v],
             "invoices": [{"number": i.number, "date": i.date.strftime("%d %b"), "customer": i.customer,
-                          "net": _n(i.net), "balance": _n(i.balance), "status": i.status.capitalize()}
-                         for i in d.invoices[:20]],
-            "stock": [{"warehouse": x.warehouse, "batch": x.batch_no, "qty": x.qty,
-                       "expiry": x.expiry.strftime("%d %b %Y")} for x in d.stock[:20]]}
+                          "net": _n(i.net), "balance": _n(i.balance), "status": i.status} for i in d.invoices[:20]],
+            "invoices_more": max(len(d.invoices) - 20, 0),
+            "stock": [{"warehouse": x.warehouse, "batch": x.batch_no, "expiry": x.expiry.strftime("%d %b %Y"),
+                       "qty": x.qty} for x in d.stock]}
 
 
 @app.get("/api/stock")

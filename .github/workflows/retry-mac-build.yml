@@ -1,0 +1,43 @@
+name: Retry Mac build when GitHub has no Mac machine
+
+# GitHub's hosted Mac (Apple Silicon) machines are often busy. When none is
+# free for 15 minutes, GitHub cancels the Mac job before it starts:
+#   "The job was not acquired by Runner of type hosted even after multiple attempts"
+# This workflow waits a few minutes and re-runs only that job, up to 5 tries.
+# A Mac job that really ran and failed (a code problem) is NOT retried.
+
+on:
+  workflow_run:
+    workflows: ["Build Windows and Mac apps"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run the Mac job if it never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")
+          # Only retry when every failed job is a Mac job that was cancelled with no steps run.
+          other=$(echo "$jobs" | jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+                                        | select(.name != "macos" or .conclusion != "cancelled" or (.steps | length) > 0)] | length')
+          mac=$(echo "$jobs" | jq '[.jobs[] | select(.name == "macos" and .conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          echo "Mac jobs with no machine: $mac; other failures: $other"
+          if [ "$mac" -eq 0 ] || [ "$other" -ne 0 ]; then
+            echo "Nothing to retry."
+            exit 0
+          fi
+          # Wait longer after each try so GitHub has time to free a Mac.
+          wait=$(( ATTEMPT * 5 ))
+          echo "Waiting $wait minutes, then re-running the Mac job (try $(( ATTEMPT + 1 )) of 6)."
+          sleep $(( wait * 60 ))
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

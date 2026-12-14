@@ -12,8 +12,17 @@ from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...security import Perm
 from ...services import sales
@@ -32,6 +41,11 @@ def open_bytes(name: str, data: bytes) -> None:
     path = out / safe
     path.write_bytes(data)
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+# Switched off in 0.2 to save database storage. The code stays so it can be switched back on;
+# files already attached stay in the database, unseen.
+ATTACHMENTS_ENABLED = False
 
 
 class AttachmentsPanel(QWidget):

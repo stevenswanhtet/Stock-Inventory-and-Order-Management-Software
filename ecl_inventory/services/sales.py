@@ -8,12 +8,37 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import (Allocation, Batch, Customer, Department, Invoice, OrderAttachment, Product,
-                      SalesOrder, SalesOrderLine, StockLevel, User, Warehouse, utcnow)
+from ..models import (
+    Allocation,
+    Batch,
+    Customer,
+    Department,
+    Invoice,
+    OrderAttachment,
+    Product,
+    SalesOrder,
+    SalesOrderLine,
+    StockLevel,
+    User,
+    Warehouse,
+    utcnow,
+)
 from ..security import CurrentUser, Perm, Role
 from . import inventory
-from .common import (LIST_LIMIT, InsufficientStock, NotFound, ValidationError, audit, get_or_404, get_settings, next_document_number,
-                     require, round_money, to_decimal, today)
+from .common import (
+    LIST_LIMIT,
+    InsufficientStock,
+    NotFound,
+    ValidationError,
+    audit,
+    get_or_404,
+    get_settings,
+    next_document_number,
+    require,
+    round_money,
+    to_decimal,
+    today,
+)
 
 
 class SOStatus:
@@ -209,8 +234,7 @@ def list_orders(session: Session, user: CurrentUser, status: str | None = None,
          .options(selectinload(SalesOrder.lines), selectinload(SalesOrder.customer),
                   selectinload(SalesOrder.warehouse), selectinload(SalesOrder.created_by),
                   selectinload(SalesOrder.salesperson), selectinload(SalesOrder.department),
-                  selectinload(SalesOrder.invoice).selectinload(Invoice.payments),
-                  selectinload(SalesOrder.attachments))
+                  selectinload(SalesOrder.invoice).selectinload(Invoice.payments))
          .where(visible_to(user, SalesOrder))
          .order_by(SalesOrder.id.desc()))
     if department_id:

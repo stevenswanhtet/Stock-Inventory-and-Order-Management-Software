@@ -70,7 +70,7 @@ h1("1.1 Is DigitalOcean's Basic plan enough for the long term?")
 box("<b>Yes, with two conditions.</b> A DigitalOcean managed PostgreSQL database on the Basic plan "
     "(1 GiB memory, 1 vCPU, 10 GiB disk, Singapore) can run this system for 10-30 computers for "
     "years, <b>if</b> (1) staff PCs connect through DigitalOcean's <b>connection pool</b>, and "
-    "(2) you keep an eye on <b>disk space</b> as attachments add up. Both are covered step by step "
+    "(2) you keep an eye on <b>disk space</b>. Both are covered step by step "
     "in this guide.")
 p("Why the conditions:")
 table([
@@ -82,7 +82,7 @@ table([
      "connections. Version 0.2 was tested this way."],
     ["10 GiB disk",
      "Sales, stock and invoices are small: years of normal use fit in well under 1 GiB. "
-     "Attachments (scans, photos, PDFs up to 10 MB each) are what fill the disk.",
+     "File attachments are switched off in 0.2, so the disk fills very slowly.",
      "Set a disk alert at 80% (6.6). Add storage in 10 GiB steps when needed (about US$2 a month "
      "each). Storage cannot be made smaller again."],
     ["One node (no standby)",
@@ -100,13 +100,11 @@ table([
     ["What", "Size", "Per year (example)"],
     ["Invoices, orders, stock movements, audit log", "a few KB per invoice",
      "1,000 invoices a month: about 100-200 MB a year"],
-    ["Attachments", "whatever the files weigh (max 10 MB)",
-     "300 files a month of 1 MB: about 3.6 GB a year"],
     ["Company logo and MMQR picture", "under 1 MB", "once"],
 ], [60, 45, 65])
-tip("Ask staff to attach <b>PDF scans at normal quality</b> (about 150 dpi) rather than large photos. "
-    "A phone photo is often 3-5 MB; the same page as a scanned PDF is often under 500 KB. "
-    "This alone can make the 10 GiB last several years.")
+tip("File attachments on orders are switched off in version 0.2 to protect the 10 GiB. Keep "
+    "customers' order documents in a shared folder (for example Google Drive) and write where they "
+    "are in the order's <b>Note</b>.")
 
 h1("1.2 What it costs")
 p("Prices from DigitalOcean's published price list and pricing guides in December 2026 (US dollars, "
@@ -585,6 +583,9 @@ h1("5.5 Other things to keep a copy of")
 steps([
     "The app zips of every version you install (Windows and Mac).",
     "The company logo and MMQR picture files.",
+    "A readable copy of all the data: Company Settings → <b>Export all data to Excel…</b> → "
+    "All time, once a month with your pgAdmin backup. Unlike the backup, you can open it in "
+    "Excel without any database; it cannot be used to rebuild the database.",
     "This guide, the User Guide and the handover sheet (Part 10), printed.",
     "The password manager's emergency kit (most offer one), printed and locked away.",
 ], bullet=True)
@@ -664,6 +665,10 @@ steps([
 part("Part 7 · Updating the app")
 
 h1("7.1 How to install a new version")
+box("These steps are for the <b>shared database</b> on DigitalOcean. The local demo database "
+    "on a single PC upgrades itself: just install the new version and sign in.")
+p("If the release notes say <b>no database upgrade needed</b>, skip steps 6 and 7, and the other "
+  "PCs can be updated over a few days instead of the same day.")
 steps([
     "Read what changed (the CHANGELOG in the repository, or what the developer tells you). Note "
     "whether it says <b>database upgrade needed</b>.",
@@ -687,7 +692,7 @@ steps([
     "Open the app on the administrator PC and check a few screens.",
     "Install the new version on every other PC the same day. A PC still on the old version shows a "
     "message asking to be updated and will not open.",
-])
+], start=8)
 
 h1("7.2 Where the new version comes from")
 p("Each version is built automatically on GitHub (Windows and Mac). Download the zip files from "

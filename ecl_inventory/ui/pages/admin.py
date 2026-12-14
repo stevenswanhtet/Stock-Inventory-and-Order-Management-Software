@@ -1,13 +1,31 @@
 """Administration: users, company settings, audit log."""
 from __future__ import annotations
 
+import datetime as dt
 import io
 
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
@@ -16,8 +34,18 @@ from ...security import Perm, Role
 from ...services import users
 from ...services.catalog import save_settings
 from ...services.common import get_settings, require
-from ..widgets import (Column, DataTable, Field, FormDialog, Page, fmt_date, primary_button,
-                       run_service)
+from ..widgets import (
+    Column,
+    DataTable,
+    Field,
+    FormDialog,
+    Page,
+    date_edit,
+    date_value,
+    fmt_date,
+    primary_button,
+    run_service,
+)
 
 ROLE_OPTIONS = [(r.label, r) for r in Role]
 
@@ -210,6 +238,10 @@ class SettingsPage(Page):
         cols.addLayout(right, 2)
 
         bar = QHBoxLayout()
+        export = QPushButton("Export all data to Excel...")
+        export.setToolTip("One Excel workbook with a sheet for each kind of data (Admin only).")
+        export.clicked.connect(lambda: ExportDialog(self.ctx, self).exec())
+        bar.addWidget(export)
         bar.addStretch(1)
         save = primary_button("Save settings")
         save.clicked.connect(self._save)
@@ -322,3 +354,69 @@ class AuditLogPage(Page):
         rows = run_service(self, load)
         if rows is not None:
             self.table.set_rows(rows)
+
+
+class ExportDialog(QDialog):
+    """Admin: save every record to one Excel workbook, for all time or a date range."""
+
+    def __init__(self, ctx, parent=None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.setWindowTitle("Export all data to Excel")
+        self.setMinimumWidth(440)
+        form = QFormLayout(self)
+        intro = QLabel("Saves one Excel workbook with a sheet for each kind of data: products, "
+                       "customers, suppliers, stock, orders and invoices with their lines, "
+                       "payments, purchase orders, supplier returns, stock movements and the "
+                       "audit log. Names are shown instead of ID numbers.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        self.period = QComboBox()
+        self.period.addItem("All time", "all")
+        self.period.addItem("A date range", "range")
+        form.addRow("Period", self.period)
+        today = dt.date.today()
+        self.start = date_edit(dt.date(today.year, 1, 1))
+        self.end = date_edit(today)
+        form.addRow("From", self.start)
+        form.addRow("To", self.end)
+        note = QLabel("The date range only limits orders, invoices, payments, purchase orders, "
+                      "returns, stock movements and the audit log. Products, customers, "
+                      "suppliers, users and stock are always complete.")
+        note.setWordWrap(True)
+        note.setObjectName("Hint")
+        form.addRow(note)
+        self.period.currentIndexChanged.connect(self._toggle)
+        self._toggle()
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Export...")
+        bb.accepted.connect(self._go)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+
+    def _toggle(self):
+        on = self.period.currentData() == "range"
+        self.start.setEnabled(on)
+        self.end.setEnabled(on)
+
+    def _go(self):
+        from ...services.export import export_all
+        rng = self.period.currentData() == "range"
+        start, end = (date_value(self.start), date_value(self.end)) if rng else (None, None)
+        if rng and end < start:
+            start, end = end, start
+        name = f"EOS-data-{dt.date.today():%Y-%m-%d}" + (f"-{start:%Y%m%d}-{end:%Y%m%d}" if rng else "-all")
+        path, _ = QFileDialog.getSaveFileName(self, "Save Excel workbook", name + ".xlsx",
+                                              "Excel workbook (*.xlsx)")
+        if not path:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            counts = run_service(self, lambda s: export_all(s, self.ctx.user, path, start, end))
+        finally:
+            QApplication.restoreOverrideCursor()
+        if counts is None:
+            return
+        QMessageBox.information(self, "Export finished",
+                                f"Saved {sum(counts.values()):,} rows on {len(counts)} sheets to:\n{path}")
+        self.accept()

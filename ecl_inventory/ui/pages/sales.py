@@ -4,22 +4,56 @@ from __future__ import annotations
 from decimal import Decimal
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
 from ... import db
 from ...clock import today as _today
 from ...models import SalesOrder
 from ...security import Perm
 from ...services import catalog, inventory, invoicing, sales
-from ...services.sales import (DISCOUNT_REASONS, EXTRA_AMOUNT, EXTRA_PCT, NO_EXTRA, SOStatus,
-                               line_amounts, price_lines, sum_amounts)
-from ..widgets import (Column, DataTable, Page, SearchCombo, confirm, date_edit, date_value,
-                       fmt_date, fmt_rate, primary_button, run_service)
-from .attachments import AttachmentsPanel
-from .lines import LineSpec, LinesEditor
+from ...services.sales import (
+    DISCOUNT_REASONS,
+    EXTRA_AMOUNT,
+    EXTRA_PCT,
+    NO_EXTRA,
+    SOStatus,
+    line_amounts,
+    price_lines,
+    sum_amounts,
+)
+from ..widgets import (
+    Column,
+    DataTable,
+    Page,
+    SearchCombo,
+    confirm,
+    date_edit,
+    date_value,
+    fmt_date,
+    fmt_rate,
+    primary_button,
+    run_service,
+)
+from .attachments import ATTACHMENTS_ENABLED, AttachmentsPanel
+from .lines import LinesEditor, LineSpec
 from .purchasing import _products
 
 # Sort order of the 'Paid' column: what needs chasing first.
@@ -194,13 +228,15 @@ class SalesOrderDialog(QDialog):
         note_title.setObjectName("SectionTitle")
         side.addWidget(note_title)
         side.addWidget(self.notes, 3)
-        files_title = QLabel("Attachments")
-        files_title.setObjectName("SectionTitle")
-        files_title.setToolTip("PDF, pictures, Word or Excel, up to 10 MB each. Stored in the "
-                               "database so everyone sees them.")
-        side.addWidget(files_title)
-        self.files = AttachmentsPanel(self.ctx, self.order_id)
-        side.addWidget(self.files, 2)
+        self.files = None
+        if ATTACHMENTS_ENABLED:
+            files_title = QLabel("Attachments")
+            files_title.setObjectName("SectionTitle")
+            files_title.setToolTip("PDF, pictures, Word or Excel, up to 10 MB each. Stored in the "
+                                   "database so everyone sees them.")
+            side.addWidget(files_title)
+            self.files = AttachmentsPanel(self.ctx, self.order_id)
+            side.addWidget(self.files, 2)
         left = QVBoxLayout()
         left.addLayout(form)
         left.addStretch(1)
@@ -388,13 +424,15 @@ class SalesOrderDialog(QDialog):
                 bill_to_address=self.bill_addr.toPlainText(), **common)))
             if res:
                 self.invoice = res[:2]
-                self.files.save_pending(res[2])
+                if self.files:
+                    self.files.save_pending(res[2])
                 self.accept()
             return
         res = run_service(self, lambda s: sales.save_order(
             s, self.ctx.user, notes=self.notes.toPlainText(), order_id=self.order_id, **common).id)
         if res:
-            self.files.save_pending(res)
+            if self.files:
+                self.files.save_pending(res)
             self.accept()
 
 
@@ -512,7 +550,9 @@ class SalesOrdersPage(Page):
         self.show_invoice = ctx.can(Perm.VIEW_INVOICES)
         if self.show_invoice:
             cols += [Column("Invoice"), Column("Paid")]
-        cols += [Column("Files", True), Column("Status")]
+        if ATTACHMENTS_ENABLED:
+            cols.append(Column("Files", True))
+        cols.append(Column("Status"))
         self.table = DataTable(cols)
         self.table.activated_id.connect(self._view)
         self.table.itemSelectionChanged.connect(self._update_buttons)
@@ -555,8 +595,10 @@ class SalesOrdersPage(Page):
                 if self.show_invoice:
                     paid = sales.payment_label(o, on)
                     cells += [o.invoice.number if o.invoice else "", (paid, PAID_ORDER.get(paid, 9))]
-                n = len(o.attachments)
-                cells += [(f"📎 {n}" if n else "", n), o.status]
+                if ATTACHMENTS_ENABLED:
+                    n = len(o.attachments)
+                    cells.append((f"📎 {n}" if n else "", n))
+                cells.append(o.status)
                 out.append((o.id, cells, o.status, o.created_by_id, o.invoice.id if o.invoice else None))
             return out
         rows = run_service(self, load)
@@ -636,7 +678,7 @@ class SalesOrdersPage(Page):
 
         def load(s):
             o = s.get(SalesOrder, oid)
-            who = lambda u: u.full_name if u else "-"  # noqa: E731
+            who = lambda u: u.full_name if u else "-"
             head = (f"<h3>{o.number} <span style='color:#5F6B66'>({o.status.title()})</span></h3>"
                     f"<b>Customer:</b> {o.customer.name} &nbsp; <b>Ref:</b> {o.customer_ref or '-'}<br>"
                     f"<b>Ship from:</b> {o.warehouse.name}<br>"
@@ -690,11 +732,11 @@ class SalesOrdersPage(Page):
         note.setMinimumHeight(70)
         note.setMaximumHeight(130)
         side.addWidget(note, 1)
-        files_title = QLabel("Attachments")
-        files_title.setObjectName("SectionTitle")
-        side.addWidget(files_title)
-        files = AttachmentsPanel(self.ctx, oid)
-        side.addWidget(files, 1)
+        if ATTACHMENTS_ENABLED:
+            files_title = QLabel("Attachments")
+            files_title.setObjectName("SectionTitle")
+            side.addWidget(files_title)
+            side.addWidget(AttachmentsPanel(self.ctx, oid), 1)
         top.addLayout(side, 2)
         lay.addLayout(top)
         lay.addWidget(QLabel("<b>Pick list</b> (batches reserved first-expiry-first-out; an approved "

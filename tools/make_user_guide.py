@@ -310,9 +310,6 @@ steps(["Click <b>Customer Orders</b>, then <b>New order</b>.",
        "If agreed with the customer, add a discount (see 3.5 Discounts).",
        "Write anything the team should know in the <b>Note</b> box on the right (delivery "
        "instructions, who to call, agreed terms).",
-       "<b>Attachments</b>: click <b>Attach file…</b> to keep the customer's own order, a "
-       "prescription, a photo or a spreadsheet with the order. PDF, pictures, Word and Excel, up to "
-       "10 MB each. The files are kept in the database, so everyone sees them on any computer.",
        "Click <b>Save as draft</b>."])
 img("order_form", 165)
 h2("Step 2: approve (Manager)")
@@ -338,10 +335,8 @@ steps(["Open the approved order with <b>View / pick list</b>, select the product
 img("batchpick", 120)
 note("Batches closer to expiry than the <b>Minimum shelf life to sell</b> (Company Settings), expired "
      "batches and units on hold are never offered.")
-tip("The order window also shows the <b>Note</b> and the <b>Attachments</b>. Double-click a file "
-    "(or select it and click <b>Open</b>) to open it. Files can be added at any stage, for example "
-    "the signed delivery note after dispatch. Only the person who added a file, or a manager, can "
-    "remove it.")
+tip("The order window also shows the <b>Note</b>, so the warehouse sees delivery instructions "
+    "while picking.")
 h2("Step 4: invoice (Sales or Manager)")
 steps(["Select the dispatched order and click <b>Create invoice</b>.",
        "Check the <b>Invoice date</b>. If a discount was agreed when invoicing (for example for "
@@ -356,8 +351,7 @@ steps(["The <b>Invoice</b> column shows the invoice number of every invoiced ord
 img("order_invoice", 150)
 tip("Finished orders stay in the list as history with the status <b>Invoiced</b>. The <b>Paid</b> "
     "column shows whether the invoice is <b>Paid</b>, <b>Part paid</b>, <b>Unpaid</b> or "
-    "<b>Overdue</b> (— means not invoiced yet). Choose <i>Sort: Payment</i> to see overdue orders first. "
-    "<b>Files</b> shows how many attachments an order has.")
+    "<b>Overdue</b> (— means not invoiced yet). Choose <i>Sort: Payment</i> to see overdue orders first.")
 tip("An order can be cancelled with <b>Cancel order</b> before it is dispatched. Any reserved stock "
     "is released.")
 
@@ -607,7 +601,24 @@ table([["Sample login", "Password", "Role"],
        ["euc1, euc2", "test1234", "Sales, Eucalyptus"],
        ["warehouse", "test1234", "Warehouse"]], [55, 40, 75])
 
-h1("5.4 Installing a new version")
+h1("5.4 Export all data to Excel (Admin)")
+p("Saves every record in one Excel workbook, for example for the accountant, or to keep a copy "
+  "you can read without the app.")
+steps(["Open <b>Company Settings</b> and click <b>Export all data to Excel…</b> (bottom left).",
+       "Choose <b>All time</b>, or <b>A date range</b> and the dates.",
+       "Click <b>Export…</b>, choose where to save the file and click <b>Save</b>."])
+p("The workbook has one sheet for each kind of data: products, customers, suppliers, "
+  "warehouses, departments, users, batches, stock by batch, customer orders and their lines, "
+  "invoices and their lines, payments, purchase orders and their lines, supplier returns and "
+  "their lines, stock movements and the audit log. Names are shown instead of ID numbers; times "
+  "are in UTC (Myanmar time minus 6½ hours).")
+tip("The date range only limits orders, invoices, payments, purchase orders, returns, stock "
+    "movements and the audit log. Products, customers, suppliers, users and stock are always "
+    "complete.")
+note("The file contains all your business data. Store it like the backups: encrypted and never "
+     "sent by email.")
+
+h1("5.5 Installing a new version")
 steps(["The administrator installs the new version on their own computer first.",
        "If the release notes say so, the database needs a one-time upgrade. When the administrator "
        "signs in, the app shows <b>Database upgrade needed</b>: click <b>Upgrade now "
@@ -651,7 +662,7 @@ table([
     ["Where is the Dashboard in the main app?", "Charts are only in the separate <b>EOS Dashboard</b> "
      "app (Managers and Admins), see Part 4."],
     ["\"Database upgrade needed\"", "Staff: click Cancel and tell the administrator. "
-     "Administrator: click <b>Upgrade now</b> (5.4)."],
+     "Administrator: click <b>Upgrade now</b> (5.5)."],
     ["EOS Dashboard says the demo database is from an older version", "Open the main Inventory "
      "app and sign in once; it upgrades this PC's demo database. Then open the Dashboard again."],
 ], [48, 122])

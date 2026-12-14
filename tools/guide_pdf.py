@@ -90,10 +90,10 @@ def p(text):
     story.append(Paragraph(text, S["p"]))
 
 
-def steps(items, bullet=False):
+def steps(items, bullet=False, start=1):
     story.append(ListFlowable(
         [ListItem(Paragraph(t, S["p"]), leftIndent=16) for t in items],
-        bulletType="bullet" if bullet else "1", start=None if bullet else 1,
+        bulletType="bullet" if bullet else "1", start=None if bullet else start,
         bulletFontName="Helvetica-Bold", bulletColor=GREEN, leftIndent=16,
         bulletFontSize=10 if not bullet else 8))
 

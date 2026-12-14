@@ -13,9 +13,11 @@ Needs the database upgrade: the administrator signs in and clicks **Upgrade now
 (administrator)…**, then pastes the owner connection (or runs `upgrade-db`). Update every PC
 together, 0.1 cannot use an upgraded database.
 
-* **Customer orders**: Note box and file attachments (PDF, pictures, Word, Excel, up to
-  10 MB each, kept in the database). Orders list shows Paid / Part paid / Unpaid / Overdue
-  and the number of files.
+* **Export all data to Excel** (Admin, Company Settings): one workbook, a sheet per kind of
+  data, names instead of ID numbers, all time or a date range.
+* **Customer orders**: Note box. Orders list shows Paid / Part paid / Unpaid / Overdue.
+  File attachments are built but switched off to save database storage
+  (`ATTACHMENTS_ENABLED` in `ui/pages/attachments.py`).
 * **Picking**: warehouse staff can change which batches an approved order takes
   (*Change batches...* on the pick list); first-expiry-first stays the default.
 * **Invoices**: company MMQR code printed with the amount due; voided payments shown
